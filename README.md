@@ -5,7 +5,7 @@ A **GitHub template repository** — the infrastructure-as-code archetype for pr
 When used with the **workshop-platform-eng** provisioning workflow:
 
 1. The platform creates a new repository from this template, named `{app-name}-infra`.
-2. The platform runs `terraform plan` and `terraform apply` against this infrastructure code.
+2. The platform runs `tofu plan` and `tofu apply` against this infrastructure code.
 3. The provisioned infrastructure (App Service, VNet, Private Endpoint, Log Analytics, autoscale, etc.) is deployed across `dev`, `staging`, `prod` environments.
 
 ---
@@ -89,6 +89,9 @@ terraform/
 scripts/
 └── verify.sh          # Post-apply control-plane verification (see below)
 ```
+
+Each environment's `terraform.tfvars.example` lists the inputs with example
+values. Copy it to `terraform.tfvars` (ignored by Git) for local runs.
 
 State-backend bootstrap is not here — it lives in **workshop-platform-eng** as a
 cross-cutting platform concern. See
@@ -386,6 +389,7 @@ The following tools must be installed and on `$PATH`:
 | [`tofu`](https://opentofu.org/docs/intro/install/) | OpenTofu — plan, apply, destroy |
 | [`checkov`](https://www.checkov.io/2.Basics/Installing%20Checkov.html) | Infrastructure policy enforcement |
 | [`jq`](https://jqlang.github.io/jq/) | JSON processing in `scripts/verify.sh` |
+| [`curl`](https://curl.se/) | End-to-end probe in `scripts/verify.sh` |
 
 **Azure access**: credentials must be active before running any `az` or `tofu`
 command. Login and/or verify your session before proceeding:
