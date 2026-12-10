@@ -15,14 +15,18 @@
 #   ENVIRONMENT  one of: dev, staging, prod
 #
 # Optional env:
+#   MAIN_DOMAIN            root domain the environment was applied with. When
+#                          set, adds the custom hostname checks: binding,
+#                          certificate, DNS and, in dev, the probes on it.
 #   GITHUB_STEP_SUMMARY    appended with a markdown summary when set
 #   VERIFY_SUMMARY_FILE    machine-readable summary path (default /tmp/verify-summary.txt)
 #
-# The app is served on its default *.azurewebsites.net hostname, covered by
-# Azure's platform-managed wildcard certificate, so this script takes no domain
-# or certificate input: there is no certificate for the template to manage. Dev
-# is probed over its public endpoint; staging and prod are Private Endpoint only
-# and are verified through the control plane alone.
+# The default *.azurewebsites.net hostname is covered by Azure's wildcard
+# certificate and is checked in every environment. The custom hostname's
+# certificate is the template's own, so its binding and remaining validity are
+# asserted. Dev is probed over its public endpoint; staging and prod are
+# Private Endpoint only and are verified through the control plane and DNS.
+# Public DNS is read through a public resolver with dig.
 #
 # Authentication is asserted through the control plane everywhere and, in dev,
 # end to end: an unauthenticated request must be redirected to sign-in, the
@@ -138,6 +142,8 @@ if [[ ${#FAILURES[@]} -gt 0 ]]; then
   exit 2
 fi
 
+MAIN_DOMAIN="${MAIN_DOMAIN:-}"
+
 BASENAME="${APP_NAME}-${ENVIRONMENT}"
 RG="rg-${BASENAME}"
 ASP="asp-${BASENAME}"
@@ -154,6 +160,10 @@ FLOW_SA=$(echo "stflow${BASENAME//-/}" | tr '[:upper:]' '[:lower:]' | cut -c1-24
 # The vault name follows the keyvault module: "kv-" + basename, cut to the
 # 24-character limit, with no trailing hyphen.
 KV=$(echo "kv-${BASENAME}" | cut -c1-24 | sed 's/-*$//')
+# Custom hostname, derived as in the modules: <app>.<env>.<main_domain>.
+FQDN=""
+[[ -n "$MAIN_DOMAIN" ]] && FQDN="$(echo "$APP_NAME" | tr '[:upper:]' '[:lower:]').${ENVIRONMENT}.${MAIN_DOMAIN}"
+PUBLIC_RESOLVER="1.1.1.1"
 
 # ── Per-environment expectations ──────────────────────────────────────────────
 case "$ENVIRONMENT" in
@@ -391,53 +401,110 @@ else
 fi
 echo "::endgroup::"
 
+# ── Custom hostname (MAIN_DOMAIN only) ────────────────────────────────────────
+# The binding must use SNI with a certificate that covers the FQDN and is not
+# close to expiry: renewal happens on apply, so a certificate inside 14 days
+# means no apply has run in its renewal window. Ownership is proved by the
+# asuid TXT record, which App Service reads from public DNS in every
+# environment. The FQDN itself is public in dev only; staging and prod resolve
+# it inside the VNet, to the Private Endpoint, and publish no address.
+echo "::group::Custom hostname"
+public_dns() {
+  # $1 = record type, $2 = name; prints the answers, one per line
+  dig +short "$1" "$2" "@${PUBLIC_RESOLVER}" 2>/dev/null | sed 's/^"//; s/"$//'
+}
+if [[ -z "$FQDN" ]]; then
+  pass "No custom hostname (MAIN_DOMAIN unset) — binding, certificate and DNS checks skipped"
+else
+  BINDING_JSON=$(az webapp config hostname list --webapp-name "$APP" -g "$RG" -o json 2>/dev/null \
+    | jq -c --arg h "$FQDN" '[.[] | select((.name | split("/") | last) == $h)][0] // {}' 2>/dev/null || echo '{}')
+  assert_eq "Hostname binding ${FQDN} sslState" "$(jq -r '.sslState // "missing"' <<<"$BINDING_JSON")" "SniEnabled"
+
+  THUMBPRINT=$(jq -r '.thumbprint // ""' <<<"$BINDING_JSON")
+  CERT_JSON=$(az webapp config ssl list -g "$RG" -o json 2>/dev/null \
+    | jq -c --arg t "${THUMBPRINT:-none}" '[.[] | select(.thumbprint == $t)][0] // {}' 2>/dev/null || echo '{}')
+  assert_eq "Bound certificate covers ${FQDN}" \
+    "$(jq -r --arg h "$FQDN" 'if .thumbprint == null then "missing" else ((.hostNames // []) | index($h) != null | tostring) end' <<<"$CERT_JSON")" "true"
+  CERT_DAYS=$(jq -r '(.expirationDate // "") | sub("\\.[0-9]+"; "") | sub("(Z|[+]00:00)$"; "") | if . == "" then "missing" else ((. + "Z" | fromdateiso8601) - now) / 86400 | floor end' <<<"$CERT_JSON" 2>/dev/null || echo "missing")
+  assert_ge "Bound certificate days to expiry" "$CERT_DAYS" 15
+
+  if ! command -v dig >/dev/null 2>&1; then
+    fail "DNS checks for ${FQDN}: dig not found (install dnsutils / bind-tools)"
+  else
+    assert_eq "Public TXT asuid.${FQDN} matches the app's verification ID" \
+      "$(public_dns TXT "asuid.${FQDN}" | head -1)" "$(jq -r '.customDomainVerificationId // "missing"' <<<"$WA_JSON")"
+    if [[ "$PUBLIC_ENDPOINT" == "true" ]]; then
+      assert_eq "Public CNAME ${FQDN}" "$(public_dns CNAME "$FQDN" | head -1)" "$(jq -r '.defaultHostName // "missing"' <<<"$WA_JSON")."
+    else
+      PUBLIC_ANSWERS=$(public_dns A "$FQDN"; public_dns CNAME "$FQDN")
+      assert_eq "Public A/CNAME answers for ${FQDN}" "$(echo $PUBLIC_ANSWERS)" ""
+    fi
+  fi
+
+  if [[ "$PUBLIC_ENDPOINT" != "true" ]]; then
+    PE_NIC=$(jq -r '.networkInterfaces[0].id // ""' <<<"$PE_JSON")
+    PE_IP=$(az network nic show --ids "${PE_NIC:-missing}" --query 'ipConfigurations[0].privateIPAddress' -o tsv 2>/dev/null || echo "")
+    PRIVATE_A=$(az network private-dns record-set a show -g "$RG" -z "$FQDN" -n @ \
+      --query 'aRecords[0].ipv4Address' -o tsv 2>/dev/null || echo "")
+    assert_eq "Private A ${FQDN} (VNet-only zone) = Private Endpoint IP" "${PRIVATE_A:-missing}" "${PE_IP:-unknown}"
+  fi
+fi
+echo "::endgroup::"
+
 # ── Public endpoint (dev only) ────────────────────────────────────────────────
-# The app is served on its default *.azurewebsites.net hostname, which Azure
-# covers with a platform-managed wildcard certificate — there is no certificate
-# for this template to provision, bind, or renew, so nothing about certificate
-# lifecycle is asserted here. What the request does prove is that the wildcard
-# chain validates: curl verifies it by default, so a TLS failure surfaces as a
-# connection error (000) rather than a status code.
+# Dev keeps its public endpoint open so runners outside the VNet can probe it:
+# the default hostname and, with MAIN_DOMAIN, the custom one, which is
+# served from the same app. curl verifies the certificate chain by default, so
+# a TLS failure surfaces as a connection error (000) rather than a status code.
 #
-# Dev keeps its public endpoint open for exactly this reason. Staging and prod
-# are reachable only through the Private Endpoint, so a request from a runner
-# outside the VNet would fail for a correct configuration — those environments
-# rely on the control-plane assertions above instead.
+# Staging and prod are reachable only through the Private Endpoint, so a
+# request from a runner outside the VNet would fail for a correct
+# configuration — those environments rely on the assertions above instead.
 echo "::group::Public endpoint"
+http_code() {
+  # $1 = URL, remaining args = extra curl options; prints the status code.
+  # curl already prints "000" when the connection fails, so the fallback
+  # replaces that value rather than being appended to it.
+  local url="$1" code
+  shift
+  code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$@" "$url" 2>/dev/null) || code="000"
+  echo "${code:-000}"
+}
+
+probe_host() {
+  # $1 = hostname. Unauthenticated, App Service redirects browser-looking
+  # clients (HTML Accept header and a browser User-Agent) and answers 401 to
+  # everything else, so a plain curl is the API case and a curl posing as a
+  # browser is the browser case. The health check path is exempt for external
+  # monitors — unless it is "/", which the template never opens; the platform
+  # probe authenticates itself anyway.
+  local host="$1"
+  if [[ "$EXPECTED_AUTH" != true ]]; then
+    assert_eq "HTTPS https://${host}/" "$(http_code "https://${host}/")" "200"
+    return
+  fi
+  assert_eq "HTTPS GET https://${host}/ without credentials (API client)" "$(http_code "https://${host}/")" "401"
+  assert_eq "HTTPS GET https://${host}/ without credentials (browser) redirects to sign-in" \
+    "$(http_code "https://${host}/" -H "Accept: text/html,application/xhtml+xml" -A "Mozilla/5.0 (verify.sh)")" "302"
+  if [[ "$APP_HEALTH_PATH" == "/" ]]; then
+    pass "Health check path is / — kept behind sign-in (placeholder image); platform probe unaffected"
+  else
+    assert_eq "HTTPS GET https://${host}${APP_HEALTH_PATH} without credentials" "$(http_code "https://${host}${APP_HEALTH_PATH}")" "200"
+  fi
+  if [[ -n "$E2E_TOKEN" ]]; then
+    assert_eq "HTTPS GET https://${host}/ as end-to-end client" \
+      "$(http_code "https://${host}/" -H "Authorization: Bearer ${E2E_TOKEN}")" "200"
+  fi
+}
+
 HOSTNAME_DEFAULT=$(jq -r '.defaultHostName // ""' <<<"$WA_JSON")
 if [[ "$PUBLIC_ENDPOINT" != "true" ]]; then
   pass "Public endpoint closed ($ENVIRONMENT is Private Endpoint only — no public probe)"
 elif [[ -z "$HOSTNAME_DEFAULT" ]]; then
   fail "Default hostname: not resolvable from the Web App resource, cannot probe public endpoint"
 else
-  # curl already prints "000" to stdout when the connection fails, so the
-  # fallback must replace that value rather than be appended to it — piping
-  # through `|| echo 000` would yield the confusing "000000".
-  HTTP_CODE=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" \
-    "https://${HOSTNAME_DEFAULT}/" 2>/dev/null) || HTTP_CODE="000"
-
-  if [[ "$EXPECTED_AUTH" != true ]]; then
-    assert_eq "HTTPS https://${HOSTNAME_DEFAULT}/" "${HTTP_CODE:-000}" "200"
-  else
-    # Unauthenticated: App Service redirects browser-looking clients (HTML
-    # Accept header and a browser User-Agent) and answers 401 to everything
-    # else, so a plain curl is the API case and a curl posing as a browser is
-    # the browser case. The health check
-    # path is exempt for external monitors — unless it is "/", which the
-    # template never opens; the platform probe authenticates itself anyway.
-    assert_eq "HTTPS GET / without credentials (API client)" "${HTTP_CODE:-000}" "401"
-    BROWSER_CODE=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" \
-      -H "Accept: text/html,application/xhtml+xml" -A "Mozilla/5.0 (verify.sh)" \
-      "https://${HOSTNAME_DEFAULT}/" 2>/dev/null) || BROWSER_CODE="000"
-    assert_eq "HTTPS GET / without credentials (browser) redirects to sign-in" "${BROWSER_CODE:-000}" "302"
-    if [[ "$APP_HEALTH_PATH" == "/" ]]; then
-      pass "Health check path is / — kept behind sign-in (placeholder image); platform probe unaffected"
-    else
-      HEALTH_CODE=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" \
-        "https://${HOSTNAME_DEFAULT}${APP_HEALTH_PATH}" 2>/dev/null) || HEALTH_CODE="000"
-      assert_eq "HTTPS GET ${APP_HEALTH_PATH} without credentials" "${HEALTH_CODE:-000}" "200"
-    fi
-
+  E2E_TOKEN=""
+  if [[ "$EXPECTED_AUTH" == true ]]; then
     # Authenticated as the end-to-end test client: client-credentials grant
     # with the credentials the template stored in the vault. The secret is
     # never printed; only the outcome is.
@@ -456,12 +523,12 @@ else
         fail "E2E token: client-credentials grant returned no access token"
       else
         pass "E2E token acquired for scope ${E2E_SCOPE}"
-        E2E_CODE=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" \
-          -H "Authorization: Bearer ${E2E_TOKEN}" "https://${HOSTNAME_DEFAULT}/" 2>/dev/null) || E2E_CODE="000"
-        assert_eq "HTTPS GET / as end-to-end client" "${E2E_CODE:-000}" "200"
       fi
     fi
   fi
+
+  probe_host "$HOSTNAME_DEFAULT"
+  [[ -n "$FQDN" ]] && probe_host "$FQDN"
 fi
 echo "::endgroup::"
 

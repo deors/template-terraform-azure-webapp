@@ -2,6 +2,10 @@ subscription_id = "00000000-0000-0000-0000-000000000000"
 location        = "westeurope"
 app_name        = "myapp"
 
+# Optional custom hostname: myapp.dev.<main_domain>, public, on an existing
+# public Azure DNS zone. Leave unset for the default *.azurewebsites.net hostname.
+# main_domain = "example.com"
+
 # Placeholder image — public, needs no registry credentials, so the template can
 # be applied and verified before a real application image exists. Replace with
 # your own image (and set container_registry_url) for a real deployment.

@@ -45,3 +45,9 @@ variable "soft_delete_retention_days" {
     error_message = "soft_delete_retention_days must be between 7 and 90."
   }
 }
+
+variable "certificate_import_enabled" {
+  description = "Let the deployer import TLS certificates into the vault and App Service read them (custom hostname)"
+  type        = bool
+  default     = false
+}

@@ -55,6 +55,12 @@ module "networking" {
 
   # Flow-log retention follows the same 30/60/90 ladder as Log Analytics
   flow_log_retention_days = 60
+
+  # Custom hostname: public zone lookup, plus a VNet-private zone that resolves
+  # the hostname to the Private Endpoint (no public address record).
+  main_domain                  = var.main_domain
+  dns_zone_resource_group_name = var.dns_zone_resource_group_name
+  app_dns_zone_private         = true
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -70,6 +76,9 @@ module "keyvault" {
   tags                = local.common_tags
 
   purge_protection_enabled = false
+
+  # The custom hostname certificate is imported into this vault.
+  certificate_import_enabled = var.main_domain != ""
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -141,4 +150,9 @@ module "webapp" {
   deployment_slot_enabled = true
 
   health_check_path = var.health_check_path
+
+  # Custom hostname <app>.<env>.<main_domain>, resolvable only inside the VNet.
+  main_domain               = var.main_domain
+  public_dns_zone_id        = module.networking.public_dns_zone_id
+  app_private_dns_zone_name = module.networking.app_private_dns_zone_name
 }

@@ -78,3 +78,21 @@ variable "auth_enabled" {
   type        = bool
   default     = true
 }
+
+variable "main_domain" {
+  description = "Root domain of an existing public Azure DNS zone (e.g. example.com). When set, the app is also served at <app_name>.dev.<main_domain>, reachable from the internet, with a Let's Encrypt certificate. Empty for the default *.azurewebsites.net hostname only."
+  type        = string
+  default     = ""
+}
+
+variable "dns_zone_resource_group_name" {
+  description = "Resource group of the public DNS zone of main_domain. Empty looks the zone up by name across the subscription; set it only when that name is ambiguous."
+  type        = string
+  default     = ""
+}
+
+variable "acme_server_url" {
+  description = "ACME directory issuing the custom hostname certificate. Defaults to Let's Encrypt production; point tests at https://acme-staging-v02.api.letsencrypt.org/directory to stay clear of production rate limits (its certificates are not publicly trusted). Changing it on an existing environment needs the acme resources replaced."
+  type        = string
+  default     = "https://acme-v02.api.letsencrypt.org/directory"
+}

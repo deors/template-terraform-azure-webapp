@@ -2,6 +2,10 @@ subscription_id = "00000000-0000-0000-0000-000000000000"
 location        = "westeurope"
 app_name        = "myapp"
 
+# Optional custom hostname: myapp.prod.<main_domain>, resolvable only inside the VNet, on an existing
+# public Azure DNS zone. Leave unset for the default *.azurewebsites.net hostname.
+# main_domain = "example.com"
+
 # Production runs a real, versioned application image — always pin an immutable
 # tag or digest so a blue/green swap is reproducible and auditable.
 container_image        = "mcr.microsoft.com/azuredocs/aci-helloworld:latest"

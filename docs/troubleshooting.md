@@ -113,3 +113,55 @@ Remove them when the environment is gone for good:
 az ad app list --display-name app-<app>-<env> --query "[].{name:displayName,appId:appId}" -o table
 az ad app delete --id <appId>
 ```
+
+### The plan fails to find the DNS zone for `main_domain`
+
+The public zone is looked up by name, never created. "not found" means no
+public Azure DNS zone named exactly `main_domain` exists in the subscription
+(a private zone of that name does not count). If the name exists in more than
+one resource group, the lookup is ambiguous: set
+`dns_zone_resource_group_name` to the group holding the zone delegated from
+the registrar.
+
+### Certificate issuance fails with a CAA error
+
+The ACME server refused to issue because a CAA record on the domain, or on a
+parent of it, does not allow Let's Encrypt. Add a CAA record allowing
+`letsencrypt.org` (`0 issue "letsencrypt.org"`) next to any existing ones, then
+re-apply.
+
+### Certificate issuance fails with `too many certificates` or `rateLimited`
+
+Let's Encrypt production limits how many certificates are issued for the same
+names within a week. Repeated create/destroy cycles on one app name reach it
+quickly. Wait for the window the error names, or test against the staging
+directory with
+`acme_server_url = "https://acme-staging-v02.api.letsencrypt.org/directory"`
+(its certificates are not publicly trusted). Set it before an environment is
+created; switching an existing environment needs the ACME resources replaced
+(`-replace` on `acme_registration` and `acme_certificate`).
+
+### Certificate issuance fails on the DNS challenge
+
+The challenge record `_acme-challenge.<app>.<env>` is written to the public
+zone as the Azure CLI session running OpenTofu (`az login` locally, the
+platform's login in CI). Check that the session is logged in to the zone's
+subscription, that the identity can write records there, and that the zone is
+the one delegated from the registrar: Let's Encrypt validates through public
+DNS, so a zone nobody delegated to never answers. A failed run can leave the
+challenge record behind; it is safe to delete.
+
+### Binding the hostname fails with a domain verification error
+
+App Service checks the `asuid.<app>.<env>` TXT record in public DNS before
+it accepts the hostname, in every environment. Confirm that
+`dig +short TXT asuid.<app>.<env>.<main_domain>` returns the app's
+`customDomainVerificationId` (`az webapp show … --query
+customDomainVerificationId`). Right after the record is created, a resolver
+that cached a negative answer may need a few minutes; re-apply.
+
+### `verify.sh` reports the bound certificate close to expiry
+
+Renewal happens on apply only. Re-run the provisioning (or `tofu apply`) for
+the environment: within the renewal window the plan shows the certificate
+being replaced, and the binding moves to the new one without downtime.

@@ -55,6 +55,10 @@ module "networking" {
 
   # Flow-log retention follows the same 30/60/90 ladder as Log Analytics
   flow_log_retention_days = 30
+
+  # Custom hostname: public zone lookup; the hostname itself is public in dev.
+  main_domain                  = var.main_domain
+  dns_zone_resource_group_name = var.dns_zone_resource_group_name
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -70,6 +74,9 @@ module "keyvault" {
   tags                = local.common_tags
 
   purge_protection_enabled = false
+
+  # The custom hostname certificate is imported into this vault.
+  certificate_import_enabled = var.main_domain != ""
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -131,4 +138,8 @@ module "webapp" {
   deployment_slot_enabled = false
 
   health_check_path = var.health_check_path
+
+  # Custom hostname <app>.dev.<main_domain>, public like the default hostname.
+  main_domain        = var.main_domain
+  public_dns_zone_id = module.networking.public_dns_zone_id
 }
