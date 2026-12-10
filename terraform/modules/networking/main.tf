@@ -6,6 +6,9 @@ locals {
     managed-by  = "opentofu"
     platform    = "platform-engineering"
   })
+
+  custom_domain = var.main_domain != ""
+  app_fqdn      = local.custom_domain ? "${lower(var.name)}.${var.environment}.${var.main_domain}" : ""
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -200,6 +203,40 @@ resource "azurerm_private_dns_zone_virtual_network_link" "webapp" {
   name                  = "pdnslink-webapp-${local.prefix}"
   resource_group_name   = var.resource_group_name
   private_dns_zone_name = azurerm_private_dns_zone.webapp.name
+  virtual_network_id    = azurerm_virtual_network.this.id
+  registration_enabled  = false
+  tags                  = local.base_tags
+}
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Custom hostname DNS
+#
+# The public zone for main_domain must already exist; it is looked up, never
+# created. With a private app zone, the FQDN resolves only inside this VNet:
+# the zone is named after the FQDN itself, so its apex record answers for the
+# FQDN and nothing else in main_domain is shadowed.
+# ──────────────────────────────────────────────────────────────────────────────
+data "azurerm_dns_zone" "public" {
+  count = local.custom_domain ? 1 : 0
+
+  name                = var.main_domain
+  resource_group_name = var.dns_zone_resource_group_name != "" ? var.dns_zone_resource_group_name : null
+}
+
+resource "azurerm_private_dns_zone" "app" {
+  count = local.custom_domain && var.app_dns_zone_private ? 1 : 0
+
+  name                = local.app_fqdn
+  resource_group_name = var.resource_group_name
+  tags                = local.base_tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "app" {
+  count = local.custom_domain && var.app_dns_zone_private ? 1 : 0
+
+  name                  = "pdnslink-app-${local.prefix}"
+  resource_group_name   = var.resource_group_name
+  private_dns_zone_name = azurerm_private_dns_zone.app[0].name
   virtual_network_id    = azurerm_virtual_network.this.id
   registration_enabled  = false
   tags                  = local.base_tags

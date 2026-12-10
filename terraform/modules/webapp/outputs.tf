@@ -80,3 +80,13 @@ output "e2e_client_id" {
   description = "Client ID of the end-to-end test client (empty when authentication is disabled); its secret is in the vault as e2e-client-secret"
   value       = local.e2e_client_id
 }
+
+output "app_fqdn" {
+  description = "Custom hostname <name>.<environment>.<main_domain> (empty without main_domain)"
+  value       = local.app_fqdn
+}
+
+output "app_url" {
+  description = "Primary application URL: https://<app_fqdn> with main_domain, otherwise the default hostname URL"
+  value       = local.custom_domain ? "https://${local.app_fqdn}" : "https://${azurerm_linux_web_app.this.default_hostname}"
+}

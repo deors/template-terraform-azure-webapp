@@ -601,6 +601,7 @@ resource "azuread_application_redirect_uris" "auth" {
   redirect_uris = concat(
     ["https://${azurerm_linux_web_app.this.default_hostname}/.auth/login/aad/callback"],
     var.deployment_slot_enabled ? ["https://${azurerm_linux_web_app_slot.staging[0].default_hostname}/.auth/login/aad/callback"] : [],
+    local.custom_domain ? ["https://${local.app_fqdn}/.auth/login/aad/callback"] : [],
   )
 }
 
@@ -710,6 +711,222 @@ resource "azurerm_private_endpoint" "this" {
       private_dns_zone_ids = [var.private_dns_zone_id]
     }
   }
+}
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Custom hostname <app>.<env>.<main_domain>
+#
+# Certificate from the acme provider's server (DNS-01 in the public zone),
+# imported into the environment's vault and bound with SNI. It renews on any
+# apply in the last third of its lifetime. The slot keeps its default
+# hostname: hostname bindings stay with the production site on swap.
+# ──────────────────────────────────────────────────────────────────────────────
+locals {
+  custom_domain = var.main_domain != ""
+  app_fqdn      = local.custom_domain ? "${lower(var.name)}.${var.environment}.${var.main_domain}" : ""
+
+  # /subscriptions/<id>/resourceGroups/<rg>/providers/Microsoft.Network/dnsZones/<zone>
+  public_zone_subscription_id = try(split("/", var.public_dns_zone_id)[2], "")
+  public_zone_resource_group  = try(split("/", var.public_dns_zone_id)[4], "")
+
+  # Record names relative to the main_domain zone.
+  app_record_name = "${lower(var.name)}.${var.environment}"
+
+  # Public records outlive the environment's resource group; teardown finds
+  # them by these metadata values.
+  public_record_metadata = {
+    app         = var.name
+    environment = var.environment
+  }
+}
+
+# Hostname ownership proof. App Service checks it in public DNS even for an
+# app reachable only through its Private Endpoint.
+resource "azurerm_dns_txt_record" "asuid" {
+  count = local.custom_domain ? 1 : 0
+
+  name                = "asuid.${local.app_record_name}"
+  zone_name           = var.main_domain
+  resource_group_name = local.public_zone_resource_group
+  ttl                 = 300
+  tags                = local.public_record_metadata
+
+  record {
+    value = azurerm_linux_web_app.this.custom_domain_verification_id
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.public_dns_zone_id != ""
+      error_message = "main_domain requires public_dns_zone_id, the public DNS zone of main_domain."
+    }
+
+    precondition {
+      condition     = var.key_vault_enabled
+      error_message = "main_domain requires key_vault_enabled and key_vault_id — the custom hostname certificate is imported into that vault."
+    }
+
+    precondition {
+      condition     = var.public_network_access_enabled || (local.create_private_endpoint && var.app_private_dns_zone_name != "")
+      error_message = "With the public endpoint closed, main_domain requires private_endpoint_enabled and app_private_dns_zone_name: the hostname resolves to the Private Endpoint in a VNet-private zone."
+    }
+  }
+}
+
+# Public endpoint open: the hostname is public and aliases the default one.
+resource "azurerm_dns_cname_record" "app" {
+  count = local.custom_domain && var.public_network_access_enabled ? 1 : 0
+
+  name                = local.app_record_name
+  zone_name           = var.main_domain
+  resource_group_name = local.public_zone_resource_group
+  ttl                 = 300
+  record              = azurerm_linux_web_app.this.default_hostname
+  tags                = local.public_record_metadata
+}
+
+# Public endpoint closed: the hostname resolves only inside the VNet, to the
+# Private Endpoint; no public record carries a private address.
+resource "azurerm_private_dns_a_record" "app" {
+  count = local.custom_domain && !var.public_network_access_enabled ? 1 : 0
+
+  name                = "@"
+  zone_name           = var.app_private_dns_zone_name
+  resource_group_name = var.resource_group_name
+  ttl                 = 300
+  records             = [azurerm_private_endpoint.this[0].private_service_connection[0].private_ip_address]
+  tags                = local.base_tags
+}
+
+# Key Vault imports PEM only with a PKCS#8 key, which the ACME provider's own
+# key output is not; the key is generated here and the CA signs its request.
+resource "tls_private_key" "custom_hostname" {
+  count = local.custom_domain ? 1 : 0
+
+  algorithm = "RSA"
+  rsa_bits  = 3072
+}
+
+resource "tls_cert_request" "custom_hostname" {
+  count = local.custom_domain ? 1 : 0
+
+  private_key_pem = tls_private_key.custom_hostname[0].private_key_pem
+  dns_names       = [local.app_fqdn]
+
+  subject {
+    common_name = local.app_fqdn
+  }
+}
+
+# No contact address: Let's Encrypt no longer sends expiry mail. Renewal is
+# signalled by the drift sweep (a planned change) and checked by verify.sh.
+resource "acme_registration" "this" {
+  count = local.custom_domain ? 1 : 0
+}
+
+resource "acme_certificate" "custom_hostname" {
+  count = local.custom_domain ? 1 : 0
+
+  account_key_pem         = acme_registration.this[0].account_key_pem
+  certificate_request_pem = tls_cert_request.custom_hostname[0].cert_request_pem
+  min_days_dynamic        = true
+
+  # Authenticates as the Azure CLI session running OpenTofu (azure/login in
+  # CI, az login locally).
+  dns_challenge {
+    provider = "azuredns"
+    config = {
+      AZURE_AUTH_METHOD   = "cli"
+      AZURE_ZONE_NAME     = var.main_domain
+      ARM_SUBSCRIPTION_ID = local.public_zone_subscription_id
+      ARM_RESOURCE_GROUP  = local.public_zone_resource_group
+    }
+  }
+}
+
+resource "azurerm_key_vault_certificate" "custom_hostname" {
+  count = local.custom_domain ? 1 : 0
+
+  name         = "custom-hostname"
+  key_vault_id = var.key_vault_id
+  tags         = local.base_tags
+
+  certificate {
+    contents = join("", [
+      tls_private_key.custom_hostname[0].private_key_pem_pkcs8,
+      acme_certificate.custom_hostname[0].certificate_pem,
+      acme_certificate.custom_hostname[0].issuer_pem,
+    ])
+  }
+
+  certificate_policy {
+    issuer_parameters {
+      name = "Unknown"
+    }
+
+    key_properties {
+      exportable = true
+      key_type   = "RSA"
+      key_size   = 3072
+      reuse_key  = true
+    }
+
+    secret_properties {
+      content_type = "application/x-pem-file"
+    }
+
+    lifetime_action {
+      action {
+        action_type = "EmailContacts"
+      }
+      trigger {
+        days_before_expiry = 14
+      }
+    }
+  }
+}
+
+# App Service reads the certificate by secret name, so the vault version is
+# part of the name: a renewal creates a new certificate before the old one is
+# deleted.
+resource "azurerm_app_service_certificate" "custom_hostname" {
+  count = local.custom_domain ? 1 : 0
+
+  name                = "${local.prefix}-${substr(azurerm_key_vault_certificate.custom_hostname[0].version, 0, 8)}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  key_vault_id        = var.key_vault_id
+  key_vault_secret_id = azurerm_key_vault_certificate.custom_hostname[0].secret_id
+  tags                = local.base_tags
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# azapi rather than azurerm_app_service_certificate_binding: that resource is
+# replaced when the certificate changes and its delete disables TLS on the
+# hostname. A hostNameBindings PUT switches the thumbprint in place.
+resource "azapi_resource" "custom_hostname_binding" {
+  count = local.custom_domain ? 1 : 0
+
+  type      = "Microsoft.Web/sites/hostNameBindings@2024-04-01"
+  name      = local.app_fqdn
+  parent_id = azurerm_linux_web_app.this.id
+
+  body = {
+    properties = {
+      hostNameType = "Verified"
+      sslState     = "SniEnabled"
+      thumbprint   = azurerm_app_service_certificate.custom_hostname[0].thumbprint
+    }
+  }
+
+  depends_on = [
+    azurerm_dns_txt_record.asuid,
+    azurerm_dns_cname_record.app,
+    azurerm_private_dns_a_record.app,
+  ]
 }
 
 # ──────────────────────────────────────────────────────────────────────────────

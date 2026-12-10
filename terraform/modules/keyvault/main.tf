@@ -57,4 +57,25 @@ resource "azurerm_key_vault_access_policy" "deployer" {
   object_id    = data.azurerm_client_config.current.object_id
 
   secret_permissions = ["Get", "List", "Set", "Delete", "Purge", "Recover"]
+
+  certificate_permissions = var.certificate_import_enabled ? ["Get", "List", "Import", "Update", "Delete", "Purge", "Recover"] : []
+}
+
+# App Service reads imported certificates from the vault as its own resource
+# provider principal (well-known application ID), not as the app's identity.
+data "azuread_service_principal" "app_service" {
+  count = var.certificate_import_enabled ? 1 : 0
+
+  client_id = "abfa0a7c-a6b6-4736-8310-5855508787cd"
+}
+
+resource "azurerm_key_vault_access_policy" "app_service" {
+  count = var.certificate_import_enabled ? 1 : 0
+
+  key_vault_id = azurerm_key_vault.this.id
+  tenant_id    = data.azurerm_client_config.current.tenant_id
+  object_id    = data.azuread_service_principal.app_service[0].object_id
+
+  secret_permissions      = ["Get"]
+  certificate_permissions = ["Get"]
 }

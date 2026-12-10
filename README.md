@@ -20,6 +20,7 @@ When used with the **workshop-platform-eng** provisioning workflow:
 | **Private DNS Zone** | DNS resolution for private endpoints | All environments |
 | **VNet Flow Logs** | Network traffic diagnostics to storage | All environments |
 | **Private Endpoint** | Private inbound access to Web App | All environments |
+| **Custom hostname** | `<app>.<env>.<main_domain>` with a Let's Encrypt certificate bound with SNI, when `main_domain` is set | Yes (public in dev, VNet-only in staging/prod) |
 | **App Service Plan** | Compute hosting the container | Yes (P0v3/dev, P1v3/staging, P2v3/prod with zone redundancy) |
 | **Web App** | Container runtime with managed identity, HTTPS-only, health checks | Yes (per env with env-specific settings) |
 | **Authentication** | Microsoft Entra ID sign-in enforced by App Service on the Web App and its slot; access by assignment, managed by the app's owners, plus a non-interactive end-to-end test client | All environments |
@@ -40,6 +41,7 @@ Each environment gets its own resource group named `rg-<app_name>-<env>` (for ex
 |---|---|---|
 | `rg-<app_name>-<env>` | All resources for one environment — VNet, App Service Plan, Web App, Private Endpoint, Key Vault, Log Analytics Workspace, Application Insights, metric alerts, NSGs, Private DNS Zone, and VNet Flow Log storage | Terraform, in this repo (per environment) |
 | `rg-<app_name>-tfstate` | The Terraform state storage account | Bootstrap script in **workshop-platform-eng** |
+| Resource group of the `main_domain` zone | With `main_domain` only: the app's records in the existing public DNS zone — the `asuid` ownership TXT and, in dev, the hostname CNAME | Terraform, in this repo — deleting the environment group leaves them behind |
 
 An Azure resource group is a container, not a query: every resource lives in exactly one group, and deleting the group deletes its contents. That makes the environment group the containment boundary for everything this template creates.
 
@@ -115,6 +117,7 @@ in without changing the platform.
 |----------|----------|---------|
 | `APP_NAME` | Yes | Application name |
 | `ENVIRONMENT` | Yes | One of `dev`, `staging`, `prod` |
+| `MAIN_DOMAIN` | No | Root domain the environment was applied with. Adds custom hostname, certificate and DNS checks |
 
 ### Outputs
 
@@ -149,23 +152,32 @@ fresh apply lacks), autoscale, networking (VNet, subnets, flow-log storage),
 staging slot, Key Vault (soft delete, purge protection, the seeded
 authentication secrets), authentication (enabled on the app and mirrored on
 the slot, health check path excluded, assignment required, test client
-assigned, assigned people listed), and public endpoint.
+assigned, assigned people listed), custom hostname, and public endpoint.
 
-All but the last are control-plane assertions. The **public endpoint** group is
-the one that sends real traffic against the default `*.azurewebsites.net`
-hostname: an unauthenticated `GET /` must get `401` as an API client and a
-`302` to sign-in as a browser, the health check path must answer `200` without
-credentials (unless it is `/`, which stays behind sign-in), and a `GET /`
-with a token obtained as the end-to-end test client (credentials read from the
-Key Vault) must answer `200`. Because `curl` validates the certificate chain by
-default, this doubles as a check that Azure's wildcard certificate is serving
-correctly — a TLS failure surfaces as `000`, not a status code.
+The **custom hostname** group runs with `MAIN_DOMAIN`: the hostname binding
+uses SNI with a certificate that covers the FQDN and has more than 14 days
+left; the `asuid` ownership record in public DNS matches the app; in dev the
+FQDN is a public CNAME to the default hostname, and in staging and prod it has
+no public A or CNAME answer while the VNet-private zone resolves it to the
+Private Endpoint's IP. Public DNS is read with `dig` from a public resolver.
+
+All groups but the last are control-plane or DNS assertions. The **public
+endpoint** group is the one that sends real traffic, against the default
+`*.azurewebsites.net` hostname and, with `MAIN_DOMAIN`, against
+`https://<app>.<env>.<domain>`: an unauthenticated `GET /` must get `401` as
+an API client and a `302` to sign-in as a browser, the health check path must
+answer `200` without credentials (unless it is `/`, which stays behind
+sign-in), and a `GET /` with a token obtained as the end-to-end test client
+(credentials read from the Key Vault) must answer `200`. Because `curl`
+validates the certificate chain by default, this doubles as a check that each
+certificate is serving correctly — a TLS failure surfaces as `000`, not a
+status code.
 
 That probe runs for **dev only**, which keeps its public endpoint open for
 exactly this purpose. Staging and prod are reachable only through the Private
 Endpoint, so a request from a runner outside the VNet would fail on a perfectly
 healthy deployment; those environments are verified through the control plane
-alone and the group reports a pass explaining the skip.
+and DNS alone and the group reports a pass explaining the skip.
 
 Groups that don't apply to an environment always report a passing check saying
 so — a skipped group never disappears silently from the output.
@@ -175,7 +187,7 @@ so — a skipped group never disappears silently from the output.
 An active `az login` session is required:
 
 ```bash
-APP_NAME=<app> ENVIRONMENT=<env> bash scripts/verify.sh
+APP_NAME=<app> ENVIRONMENT=<env> MAIN_DOMAIN=<domain> bash scripts/verify.sh
 ```
 
 ---
@@ -197,7 +209,8 @@ encryption — are documented once under
 | **Log retention** | 30 days | 60 days | 90 days |
 | **Deployment slot** | Disabled | Enabled — pre-swap validation | Enabled — zero-downtime blue/green swaps |
 | **Key Vault purge protection** | Off — the vault can be purged after a teardown | Off | On — irreversible; a deleted vault stays recoverable, not recreatable, for 90 days |
-| **Post-apply probe** | HTTPS on the default hostname: `401`/`302` unauthenticated (API/browser), `200` on the health path, `200` as the end-to-end client | Control plane only | Control plane only |
+| **App DNS record** (with `main_domain`) | Public zone — CNAME to the default hostname, resolvable from anywhere | VNet-private zone — resolves only inside the VNet, to the Private Endpoint | VNet-private zone — resolves only inside the VNet, to the Private Endpoint |
+| **Post-apply probe** | HTTPS on the default hostname (and the FQDN): `401`/`302` unauthenticated (API/browser), `200` on the health path, `200` as the end-to-end client | Control plane and DNS only | Control plane and DNS only |
 | **Checkov baseline** | `.checkov.nonprod.yaml` (relaxed) | `.checkov.nonprod.yaml` (relaxed) | `.checkov.yaml` (strict) |
 
 ---
@@ -333,12 +346,62 @@ deployment pipeline rather than by re-applying Terraform.
 ### Hostnames and TLS
 
 Every environment serves on its Azure-assigned hostname,
-`app-<app>-<env>.azurewebsites.net`, which Azure covers with a platform-managed
-wildcard certificate for `*.azurewebsites.net`. **There is no certificate for
-this template to provision, bind, or renew** — TLS works out of the box in all
-three environments, and nothing expires under your ownership. This is the
-configuration the template is built and verified against; the template
-deliberately has no custom-domain input.
+`app-<app>-<env>.azurewebsites.net` (the `default_hostname` output), with
+Azure's platform-managed wildcard certificate for `*.azurewebsites.net`. In
+dev that hostname is reachable from the internet; in staging and prod only
+through the Private Endpoint. Nothing else is needed for HTTPS.
+
+Set `main_domain` to a root domain whose **public Azure DNS zone exists in the
+subscription** to also serve the application on a custom hostname. The
+template then:
+
+1. Derives the FQDN as `<app_name>.<environment>.<main_domain>` (e.g. `myapp.dev.example.com`)
+2. Looks up the matching public zone by name, and fails the plan if there is none — across the subscription by default, or in `dns_zone_resource_group_name` when the name is ambiguous
+3. Publishes the `asuid.<app>.<env>` TXT record App Service uses to verify hostname ownership, in the public zone in every environment: App Service validates against public DNS even for an app reachable only through its Private Endpoint
+4. Issues a certificate for the FQDN from Let's Encrypt with an ACME DNS-01 challenge in the public zone, imports it into the environment's Key Vault, and binds it to the Web App with SNI under the same TLS 1.3 floor
+5. Publishes the FQDN — **split-horizon by environment**: dev's record is a
+   CNAME to the default hostname in the public zone (its public endpoint is
+   open), while staging and prod publish an A record for the Private Endpoint
+   at the apex of a VNet-private zone named after the FQDN, so their names
+   resolve only inside the VNet and internal addresses never appear in public
+   DNS. Only the ownership record — and the challenge record, for the minutes
+   an issuance takes — stays public in every environment; the FQDN's existence
+   is public anyway through Certificate Transparency logs. The private zone
+   hides the addresses, not the name.
+
+```hcl
+main_domain = "example.com"
+```
+
+With `main_domain` the `app_url` output becomes `https://<fqdn>` and
+`app_fqdn` holds the FQDN; without it, `app_url` is the default hostname URL.
+Leave `main_domain` unset (the default) for the default hostname only, which
+keeps working in every environment either way. The FQDN's sign-in callback is
+registered on the Entra application, so sign-in works on both hostnames. The
+deployment slot keeps its default hostname only; hostname bindings stay with
+the production site on a swap, so the FQDN keeps serving across swaps.
+
+**Renewal is owned by re-applying.** Let's Encrypt certificates are
+short-lived (90 days, shorter lifetimes being phased in), and any apply in the
+last third of a certificate's lifetime renews it: the vault gets a new
+version, a new App Service certificate is created from it, the binding
+switches to it, and only then is the old one deleted, with no downtime. A due
+renewal shows up as a planned change in a drift check, and
+`scripts/verify.sh` fails when the bound certificate has 14 days or less left;
+nothing renews without an apply. The certificate's private key is held in the
+Terraform state and the Key Vault, both access-controlled.
+
+The public zone's records live in its own resource group, outside the
+environment's, so they carry `app` and `environment` metadata for a teardown
+that deletes the environment group to find and remove them; `tofu destroy`
+removes them itself.
+
+`acme_server_url` selects the ACME directory. Point tests at the Let's Encrypt
+staging directory, `https://acme-staging-v02.api.letsencrypt.org/directory`,
+to stay clear of production rate limits; its certificates are not publicly
+trusted, so the dev HTTPS probe on the FQDN fails against them by design. Set
+it when an environment is created: switching it later needs the ACME
+resources replaced.
 
 ### Authentication
 
@@ -390,6 +453,7 @@ The following tools must be installed and on `$PATH`:
 | [`checkov`](https://www.checkov.io/2.Basics/Installing%20Checkov.html) | Infrastructure policy enforcement |
 | [`jq`](https://jqlang.github.io/jq/) | JSON processing in `scripts/verify.sh` |
 | [`curl`](https://curl.se/) | End-to-end probe in `scripts/verify.sh` |
+| [`dig`](https://www.isc.org/bind/) | Public DNS checks in `scripts/verify.sh` (only with `MAIN_DOMAIN`) |
 
 **Azure access**: credentials must be active before running any `az` or `tofu`
 command. Login and/or verify your session before proceeding:
@@ -401,6 +465,15 @@ export AZURE_SUBSCRIPTION_ID=<GUID>
 az login --tenant $AZURE_TENANT_ID
 az account set --subscription $AZURE_SUBSCRIPTION_ID
 ```
+
+The certificate challenge for a custom hostname authenticates as this Azure
+CLI session too.
+
+**Public DNS zone** (only with `main_domain`): a public Azure DNS zone for the
+root domain in the subscription, delegated from the domain's registrar. If the
+zone carries CAA records, they must allow `letsencrypt.org`. Writing its
+records and creating the VNet-private zones is covered by Contributor on the
+subscription.
 
 ### Step 1 — Bootstrap Terraform state (one-time per app/account)
 
@@ -416,6 +489,7 @@ Export shared variables first — these are reused in every subsequent command:
 export AZURE_LOCATION=westeurope
 export APP_NAME=myapp
 export ENVIRONMENT=dev
+export MAIN_DOMAIN=example.com   # optional; leave empty for the default hostname only
 
 export APP_SHORT=$(echo "$APP_NAME" | tr -d '-' | cut -c1-12)
 export SUB_SHORT=$(echo "$AZURE_SUBSCRIPTION_ID" | tr -d '-' | cut -c1-8)
@@ -482,6 +556,7 @@ tofu -chdir=terraform/environments/$ENVIRONMENT plan \
   -var="subscription_id=$AZURE_SUBSCRIPTION_ID" \
   -var="location=$AZURE_LOCATION" \
   -var="app_name=$APP_NAME" \
+  -var="main_domain=$MAIN_DOMAIN" \
   -var="container_image=azuredocs/aci-helloworld:latest" \
   -var="container_registry_url=mcr.microsoft.com" \
   -var="health_check_path=/" \
@@ -520,8 +595,10 @@ tofu -chdir=terraform/environments/$ENVIRONMENT apply tfplan
 Exits `0` if all assertions pass. A summary is written to
 `/tmp/verify-summary.txt`.
 
-The HTTPS probe runs only for `dev`; `staging` and `prod` are verified through
-the control plane alone as they are not exposed to the Internet.
+`MAIN_DOMAIN` is optional. When set, the script adds the custom hostname,
+certificate and DNS checks. The HTTPS probe runs only for `dev`; `staging` and
+`prod` are verified through the control plane and DNS alone as they are not
+exposed to the Internet.
 
 ### Step 7 — Destroy (teardown)
 
@@ -530,6 +607,7 @@ tofu -chdir=terraform/environments/$ENVIRONMENT destroy \
   -var="subscription_id=$AZURE_SUBSCRIPTION_ID" \
   -var="location=$AZURE_LOCATION" \
   -var="app_name=$APP_NAME" \
+  -var="main_domain=$MAIN_DOMAIN" \
   -var="container_image=azuredocs/aci-helloworld:latest" \
   -var="container_registry_url=mcr.microsoft.com" \
   -var="health_check_path=/" \

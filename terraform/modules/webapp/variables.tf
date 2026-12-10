@@ -288,3 +288,22 @@ variable "auth_excluded_paths" {
   type        = list(string)
   default     = []
 }
+
+# Custom hostname
+variable "main_domain" {
+  description = "Root domain of an existing public Azure DNS zone. When set, the app is also served at <name>.<environment>.<main_domain> with its own certificate. Empty for the default hostname only."
+  type        = string
+  default     = ""
+}
+
+variable "public_dns_zone_id" {
+  description = "Resource ID of the public DNS zone of main_domain. Required with main_domain."
+  type        = string
+  default     = ""
+}
+
+variable "app_private_dns_zone_name" {
+  description = "VNet-private zone named after the custom hostname, holding its record when the public endpoint is closed. Required with main_domain in that case."
+  type        = string
+  default     = ""
+}

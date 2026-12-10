@@ -8,6 +8,16 @@ output "default_hostname" {
   value       = module.webapp.default_hostname
 }
 
+output "app_fqdn" {
+  description = "Custom hostname <app_name>.<env>.<main_domain> (empty without main_domain)"
+  value       = module.webapp.app_fqdn
+}
+
+output "app_url" {
+  description = "Primary application URL: https://<app_fqdn> with main_domain, otherwise the default hostname URL"
+  value       = module.webapp.app_url
+}
+
 output "managed_identity_client_id" {
   description = "Client ID of the user-assigned managed identity, for granting the app access to Azure services"
   value       = module.webapp.managed_identity_client_id

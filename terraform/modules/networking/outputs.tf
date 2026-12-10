@@ -27,3 +27,18 @@ output "webapp_private_dns_zone_name" {
   description = "Name of the privatelink.azurewebsites.net DNS zone"
   value       = azurerm_private_dns_zone.webapp.name
 }
+
+output "app_fqdn" {
+  description = "Custom hostname <app>.<env>.<main_domain> (empty without main_domain)"
+  value       = local.app_fqdn
+}
+
+output "public_dns_zone_id" {
+  description = "Resource ID of the public DNS zone for main_domain (empty without main_domain)"
+  value       = local.custom_domain ? data.azurerm_dns_zone.public[0].id : ""
+}
+
+output "app_private_dns_zone_name" {
+  description = "Name of the VNet-private zone that resolves the custom hostname (empty when the hostname is public or unset)"
+  value       = local.custom_domain && var.app_dns_zone_private ? azurerm_private_dns_zone.app[0].name : ""
+}
