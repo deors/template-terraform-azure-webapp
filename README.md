@@ -145,14 +145,16 @@ run.
 
 Grouped assertions: resource group, App Service Plan (SKU, zone redundancy,
 worker count), Web App (state, HTTPS-only, managed identity, TLS, FTPS, HTTP/2),
-Private Endpoint, diagnostic settings, Log Analytics (including per-environment
-retention: 30/60/90 days), Application Insights, metric alerts (CPU, memory,
-health — existence and enablement, since evaluation state needs metric history a
-fresh apply lacks), autoscale, networking (VNet, subnets, flow-log storage),
-staging slot, Key Vault (soft delete, purge protection, the seeded
-authentication secrets), authentication (enabled on the app and mirrored on
-the slot, health check path excluded, assignment required, test client
-assigned, assigned people listed), custom hostname, and public endpoint.
+Private Endpoint, diagnostic settings and logging (workspace target, console
+logs and filesystem application logging on the app and the slot), Log Analytics
+(including per-environment retention: 30/60/90 days), Application Insights,
+metric alerts (CPU, memory, health — existence and enablement, since evaluation
+state needs metric history a fresh apply lacks), autoscale, networking (VNet,
+subnets, flow-log storage), staging slot, Key Vault (soft delete, purge
+protection, the seeded authentication secrets), authentication (enabled on the
+app and mirrored on the slot, health check path excluded, assignment required,
+test client assigned, assigned people listed), custom hostname, and public
+endpoint.
 
 The **custom hostname** group runs with `MAIN_DOMAIN`: the hostname binding
 uses SNI with a certificate that covers the FQDN and has more than 14 days
@@ -234,7 +236,7 @@ encryption — are documented once under
 ### Compliance
 
 - **Checkov**: Infrastructure security policy enforcement with environment-specific baselines (prod strict, dev/staging relaxed)
-- **Logging**: Comprehensive logging to Log Analytics (HTTP logs, console logs, audit logs, platform logs)
+- **Logging**: The Web App and its staging slot each send HTTP, console, application, audit, IP-security audit and platform logs to Log Analytics through a diagnostic setting of their own, and write container console output to the filesystem for the near-real-time log stream (`az webapp log tail`, with `--slot staging` for the slot)
 - **Encryption**: End-to-end TLS encryption (App Service end-to-end enabled via azapi provider)
 
 ---

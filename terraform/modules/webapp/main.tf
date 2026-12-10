@@ -64,6 +64,16 @@ locals {
     [for p in [var.health_check_path] : p if p != "/"],
     var.auth_excluded_paths,
   ))
+
+  # Log categories sent to Log Analytics, for the site and the slot alike
+  webapp_log_categories = [
+    "AppServiceHTTPLogs",
+    "AppServiceConsoleLogs",
+    "AppServiceAppLogs",
+    "AppServiceAuditLogs",
+    "AppServiceIPSecAuditLogs",
+    "AppServicePlatformLogs",
+  ]
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -335,6 +345,10 @@ resource "azurerm_linux_web_app" "this" {
     detailed_error_messages = true
     failed_request_tracing  = true
 
+    application_logs {
+      file_system_level = "Information"
+    }
+
     http_logs {
       file_system {
         retention_in_days = 7
@@ -443,6 +457,23 @@ resource "azurerm_linux_web_app_slot" "staging" {
 
     container_registry_use_managed_identity       = var.container_registry_use_managed_identity && var.container_registry_url != ""
     container_registry_managed_identity_client_id = var.container_registry_use_managed_identity && var.container_registry_url != "" ? azurerm_user_assigned_identity.this.client_id : null
+  }
+
+  # Mirrors the main app's logging.
+  logs {
+    detailed_error_messages = true
+    failed_request_tracing  = true
+
+    application_logs {
+      file_system_level = "Information"
+    }
+
+    http_logs {
+      file_system {
+        retention_in_days = 7
+        retention_in_mb   = 35
+      }
+    }
   }
 
   app_settings = merge(
@@ -1095,23 +1126,31 @@ resource "azurerm_monitor_diagnostic_setting" "webapp" {
   target_resource_id         = azurerm_linux_web_app.this.id
   log_analytics_workspace_id = var.log_analytics_workspace_id
 
-  enabled_log {
-    category = "AppServiceHTTPLogs"
+  dynamic "enabled_log" {
+    for_each = local.webapp_log_categories
+    content {
+      category = enabled_log.value
+    }
   }
-  enabled_log {
-    category = "AppServiceConsoleLogs"
+
+  enabled_metric {
+    category = "AllMetrics"
   }
-  enabled_log {
-    category = "AppServiceAppLogs"
-  }
-  enabled_log {
-    category = "AppServiceAuditLogs"
-  }
-  enabled_log {
-    category = "AppServiceIPSecAuditLogs"
-  }
-  enabled_log {
-    category = "AppServicePlatformLogs"
+}
+
+# A slot is a resource of its own: the site's diagnostic setting does not
+# cover it.
+resource "azurerm_monitor_diagnostic_setting" "slot" {
+  count                      = var.deployment_slot_enabled ? 1 : 0
+  name                       = "diag-${local.prefix}-staging"
+  target_resource_id         = azurerm_linux_web_app_slot.staging[0].id
+  log_analytics_workspace_id = var.log_analytics_workspace_id
+
+  dynamic "enabled_log" {
+    for_each = local.webapp_log_categories
+    content {
+      category = enabled_log.value
+    }
   }
 
   enabled_metric {

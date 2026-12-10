@@ -235,14 +235,33 @@ PE_JSON=$(az network private-endpoint show -n "$PE" -g "$RG" -o json 2>/dev/null
 assert_eq "PE provisioningState" "$(jq -r '.provisioningState // "missing"' <<<"$PE_JSON")" "Succeeded"
 echo "::endgroup::"
 
-# ── Diagnostic settings ───────────────────────────────────────────────────────
+# ── Diagnostic settings and logging ───────────────────────────────────────────
+# The site and the staging slot each need their own diagnostic setting to the
+# environment's workspace and filesystem application logging, so container
+# output reaches Log Analytics and the log stream for both. Resource IDs are
+# compared lowercased: ARM does not preserve their casing.
 echo "::group::Diagnostic settings"
 WA_ID=$(jq -r '.id // ""' <<<"$WA_JSON")
-if [[ -n "$WA_ID" ]]; then
-  # `az monitor diagnostic-settings list` returns a flat array, not a wrapped
-  # {value:[…]} object — use length(@) on the array root.
-  DIAG_COUNT=$(az monitor diagnostic-settings list --resource "$WA_ID" --query 'length(@)' -o tsv 2>/dev/null || echo 0)
-  assert_ge "WebApp diagnostic settings" "$DIAG_COUNT" 1
+DIAG=$(echo "diag-${BASENAME}" | tr '[:upper:]' '[:lower:]')
+LAW_ID=$(az monitor log-analytics workspace show -n "$LAW" -g "$RG" --query id -o tsv 2>/dev/null | tr '[:upper:]' '[:lower:]')
+verify_logging() {
+  # $1 = label, $2 = site resource ID, $3 = diagnostic setting name, $4.. = extra `az webapp log show` args
+  local label=$1 id=$2 diag=$3
+  shift 3
+  local diag_json
+  diag_json=$(az monitor diagnostic-settings show --resource "$id" -n "$diag" -o json 2>/dev/null || echo '{}')
+  assert_eq "$label diagnostic setting workspace" \
+    "$(jq -r '.workspaceId // "missing"' <<<"$diag_json" | tr '[:upper:]' '[:lower:]')" "${LAW_ID:-missing}"
+  assert_eq "$label console logs to Log Analytics" \
+    "$(jq -r '[.logs[]? | select(.category=="AppServiceConsoleLogs" and .enabled)] | length > 0' <<<"$diag_json")" "true"
+  assert_eq "$label filesystem application logging" \
+    "$(az webapp log show -n "$APP" -g "$RG" "$@" --query applicationLogs.fileSystem.level -o tsv 2>/dev/null || echo missing)" "Information"
+}
+verify_logging "WebApp" "${WA_ID:-missing}" "$DIAG"
+if [[ "$EXPECTED_SLOT" == true ]]; then
+  verify_logging "Slot" "${WA_ID:-missing}/slots/staging" "${DIAG}-staging" --slot staging
+else
+  pass "Staging slot logging not checked (no slot expected for $ENVIRONMENT)"
 fi
 echo "::endgroup::"
 
