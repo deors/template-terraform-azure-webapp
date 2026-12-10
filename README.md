@@ -146,7 +146,7 @@ run.
 Grouped assertions: resource group, App Service Plan (SKU, zone redundancy,
 worker count), Web App (state, HTTPS-only, managed identity, TLS, FTPS, HTTP/2),
 Private Endpoint, diagnostic settings and logging (workspace target, console
-logs and filesystem application logging on the app and the slot), Log Analytics
+logs and HTTP logs on the filesystem on the app and the slot), Log Analytics
 (including per-environment retention: 30/60/90 days), Application Insights,
 metric alerts (CPU, memory, health — existence and enablement, since evaluation
 state needs metric history a fresh apply lacks), autoscale, networking (VNet,
@@ -236,7 +236,7 @@ encryption — are documented once under
 ### Compliance
 
 - **Checkov**: Infrastructure security policy enforcement with environment-specific baselines (prod strict, dev/staging relaxed)
-- **Logging**: The Web App and its staging slot each send HTTP, console, application, audit, IP-security audit and platform logs to Log Analytics through a diagnostic setting of their own, and write container console output to the filesystem for the near-real-time log stream (`az webapp log tail`, with `--slot staging` for the slot)
+- **Logging**: The Web App and its staging slot each send HTTP, console, application, audit, IP-security audit and platform logs to Log Analytics through a diagnostic setting of their own, and keep HTTP logs on the filesystem, which on a container app is what writes console output to the near-real-time log stream (`az webapp log tail`, with `--slot staging` for the slot)
 - **Encryption**: End-to-end TLS encryption (App Service end-to-end enabled via azapi provider)
 
 ---
