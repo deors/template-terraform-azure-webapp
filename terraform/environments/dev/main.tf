@@ -98,11 +98,12 @@ module "webapp" {
   container_registry_url = var.container_registry_url
   # Registry auth is selected by what the caller provides: an *.azurecr.io URL
   # with no username pulls via the managed identity (AcrPull granted by the
-  # module); a username + password/token (private GHCR, Docker Hub) pulls with
-  # those credentials; anything else — public registries — pulls anonymously.
+  # module); a username + a Key Vault secret holding its token (private GHCR,
+  # Docker Hub) pulls with those credentials; anything else — public
+  # registries — pulls anonymously.
   container_registry_use_managed_identity = endswith(var.container_registry_url, ".azurecr.io") && var.container_registry_username == ""
   container_registry_username             = var.container_registry_username
-  container_registry_password             = var.container_registry_password
+  registry_credentials_secret_id          = var.registry_credentials_secret_id
   container_registry_resource_group_name  = var.container_registry_resource_group_name
 
   container_port = var.container_port
