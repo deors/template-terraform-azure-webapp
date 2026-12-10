@@ -237,9 +237,10 @@ echo "::endgroup::"
 
 # ── Diagnostic settings and logging ───────────────────────────────────────────
 # The site and the staging slot each need their own diagnostic setting to the
-# environment's workspace and filesystem application logging, so container
-# output reaches Log Analytics and the log stream for both. Resource IDs are
-# compared lowercased: ARM does not preserve their casing.
+# environment's workspace, and HTTP logs on the filesystem: on a Linux
+# container app that setting, not the application logging level, is what
+# writes container stdout to the log stream. Resource IDs are compared
+# lowercased: ARM does not preserve their casing.
 echo "::group::Diagnostic settings"
 WA_ID=$(jq -r '.id // ""' <<<"$WA_JSON")
 DIAG=$(echo "diag-${BASENAME}" | tr '[:upper:]' '[:lower:]')
@@ -254,8 +255,8 @@ verify_logging() {
     "$(jq -r '.workspaceId // "missing"' <<<"$diag_json" | tr '[:upper:]' '[:lower:]')" "${LAW_ID:-missing}"
   assert_eq "$label console logs to Log Analytics" \
     "$(jq -r '[.logs[]? | select(.category=="AppServiceConsoleLogs" and .enabled)] | length > 0' <<<"$diag_json")" "true"
-  assert_eq "$label filesystem application logging" \
-    "$(az webapp log show -n "$APP" -g "$RG" "$@" --query applicationLogs.fileSystem.level -o tsv 2>/dev/null || echo missing)" "Information"
+  assert_eq "$label HTTP logs on the filesystem (log stream)" \
+    "$(az webapp log show -n "$APP" -g "$RG" "$@" --query httpLogs.fileSystem.enabled -o tsv 2>/dev/null || echo missing)" "true"
 }
 verify_logging "WebApp" "${WA_ID:-missing}" "$DIAG"
 if [[ "$EXPECTED_SLOT" == true ]]; then

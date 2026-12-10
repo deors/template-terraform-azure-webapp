@@ -345,10 +345,6 @@ resource "azurerm_linux_web_app" "this" {
     detailed_error_messages = true
     failed_request_tracing  = true
 
-    application_logs {
-      file_system_level = "Information"
-    }
-
     http_logs {
       file_system {
         retention_in_days = 7
@@ -463,10 +459,6 @@ resource "azurerm_linux_web_app_slot" "staging" {
   logs {
     detailed_error_messages = true
     failed_request_tracing  = true
-
-    application_logs {
-      file_system_level = "Information"
-    }
 
     http_logs {
       file_system {
