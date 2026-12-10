@@ -18,6 +18,18 @@ locals {
 
   kv_name = var.key_vault_enabled ? reverse(split("/", var.key_vault_id))[0] : ""
 
+  # Private registry credentials: [vault ID, resource group, vault name, secret name]
+  registry_private = var.registry_credentials_secret_id != ""
+  registry_secret = local.registry_private ? regex(
+    "(?i)^(/subscriptions/[^/]+/resourceGroups/([^/]+)/providers/Microsoft\\.KeyVault/vaults/([^/]+))/secrets/([^/]+)$",
+    var.registry_credentials_secret_id
+  ) : []
+  registry_password_ref = local.registry_private ? "@Microsoft.KeyVault(VaultName=${local.registry_secret[2]};SecretName=${local.registry_secret[3]})" : null
+
+  # Key Vault references resolve with the user-assigned identity; the default
+  # would be the system-assigned one, which this app does not have.
+  key_vault_reference_identity_id = var.key_vault_enabled || local.registry_private ? azurerm_user_assigned_identity.this.id : null
+
   # Tag from the image reference: after "@" for digest pins; otherwise only the
   # last path segment may carry a tag (a ":" in an earlier segment is a
   # registry port, e.g. "registry:5000/img").
@@ -96,6 +108,44 @@ resource "azurerm_key_vault_access_policy" "webapp" {
 }
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Registry credentials vault: allow the managed identity to read the
+# registry token. Access policies are vault-wide, so that vault should hold
+# registry credentials only.
+# ──────────────────────────────────────────────────────────────────────────────
+data "azurerm_key_vault" "registry" {
+  count = local.registry_private ? 1 : 0
+
+  name                = local.registry_secret[2]
+  resource_group_name = local.registry_secret[1]
+
+  lifecycle {
+    postcondition {
+      condition     = !self.rbac_authorization_enabled
+      error_message = "The vault in registry_credentials_secret_id uses Azure RBAC; it must use access policies, which is how the Web App identity is granted Get on it."
+    }
+  }
+}
+
+resource "azurerm_key_vault_access_policy" "registry" {
+  count = local.registry_private ? 1 : 0
+
+  key_vault_id = data.azurerm_key_vault.registry[0].id
+  tenant_id    = azurerm_user_assigned_identity.this.tenant_id
+  object_id    = azurerm_user_assigned_identity.this.principal_id
+
+  secret_permissions = ["Get"]
+
+  lifecycle {
+    # One access policy per identity and vault: the environment's vault
+    # already has one (azurerm_key_vault_access_policy.webapp).
+    precondition {
+      condition     = !var.key_vault_enabled || lower(local.registry_secret[0]) != lower(var.key_vault_id)
+      error_message = "registry_credentials_secret_id must point at a dedicated pre-existing vault, not the environment's own Key Vault."
+    }
+  }
+}
+
+# ──────────────────────────────────────────────────────────────────────────────
 # ACR pull role for the managed identity
 # (only when using managed identity to pull from a private registry)
 # ──────────────────────────────────────────────────────────────────────────────
@@ -168,9 +218,7 @@ resource "azurerm_linux_web_app" "this" {
     identity_ids = [azurerm_user_assigned_identity.this.id]
   }
 
-  # Key Vault references resolve with this identity; the default would be the
-  # system-assigned one, which this app does not have.
-  key_vault_reference_identity_id = var.key_vault_enabled ? azurerm_user_assigned_identity.this.id : null
+  key_vault_reference_identity_id = local.key_vault_reference_identity_id
 
   # ── Site configuration ────────────────────────────────────────────────────
   site_config {
@@ -215,7 +263,7 @@ resource "azurerm_linux_web_app" "this" {
       docker_image_name        = var.container_image
       docker_registry_url      = var.container_registry_url != "" ? "https://${var.container_registry_url}" : "https://index.docker.io"
       docker_registry_username = var.container_registry_username != "" ? var.container_registry_username : null
-      docker_registry_password = var.container_registry_password != "" ? var.container_registry_password : null
+      docker_registry_password = local.registry_password_ref
     }
 
     # Managed identity for ACR pull
@@ -298,6 +346,9 @@ resource "azurerm_linux_web_app" "this" {
   # ── VNet integration ──────────────────────────────────────────────────────
   virtual_network_subnet_id = var.virtual_network_subnet_id != "" ? var.virtual_network_subnet_id : null
 
+  # The first image pull resolves the registry password reference.
+  depends_on = [azurerm_key_vault_access_policy.registry]
+
   lifecycle {
     # CI/CD owns the running application after first apply. Two attributes
     # are therefore ignored once the app exists:
@@ -329,7 +380,12 @@ resource "azurerm_linux_web_app" "this" {
 
     precondition {
       condition     = !(var.container_registry_use_managed_identity && var.container_registry_username != "")
-      error_message = "container_registry_use_managed_identity and container_registry_username are mutually exclusive — managed identity is the ACR path, username/password the GHCR/Docker Hub path."
+      error_message = "container_registry_use_managed_identity and container_registry_username are mutually exclusive — managed identity is the ACR path, username + registry_credentials_secret_id the GHCR/Docker Hub path."
+    }
+
+    precondition {
+      condition     = (var.container_registry_username == "") == (var.registry_credentials_secret_id == "")
+      error_message = "container_registry_username and registry_credentials_secret_id are set together — the username plus the Key Vault secret holding its token."
     }
 
     precondition {
@@ -362,7 +418,7 @@ resource "azurerm_linux_web_app_slot" "staging" {
     identity_ids = [azurerm_user_assigned_identity.this.id]
   }
 
-  key_vault_reference_identity_id = var.key_vault_enabled ? azurerm_user_assigned_identity.this.id : null
+  key_vault_reference_identity_id = local.key_vault_reference_identity_id
 
   site_config {
     always_on           = false # staging slot does not need to stay warm
@@ -382,7 +438,7 @@ resource "azurerm_linux_web_app_slot" "staging" {
       docker_image_name        = var.container_image
       docker_registry_url      = var.container_registry_url != "" ? "https://${var.container_registry_url}" : "https://index.docker.io"
       docker_registry_username = var.container_registry_username != "" ? var.container_registry_username : null
-      docker_registry_password = var.container_registry_password != "" ? var.container_registry_password : null
+      docker_registry_password = local.registry_password_ref
     }
 
     container_registry_use_managed_identity       = var.container_registry_use_managed_identity && var.container_registry_url != ""

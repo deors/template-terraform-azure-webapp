@@ -82,16 +82,20 @@ variable "container_registry_resource_group_name" {
 }
 
 variable "container_registry_username" {
-  description = "Username for registries that authenticate with username + password/token (private GHCR, private Docker Hub). Leave empty for public registries and for ACR, which uses the managed identity. Inject from CI secrets, never from a tfvars file."
+  description = "Username for registries that authenticate with username + token (private GHCR, private Docker Hub). Required with registry_credentials_secret_id; leave empty for public registries and for ACR, which uses the managed identity."
   type        = string
   default     = ""
 }
 
-variable "container_registry_password" {
-  description = "Password or access token paired with container_registry_username. Marked sensitive so it is redacted from plan output and logs; it is still persisted in the Terraform state, which is one reason state lives in an access-controlled storage account. Inject from CI secrets, never from a tfvars file."
+variable "registry_credentials_secret_id" {
+  description = "Resource ID of the Key Vault secret holding the registry password or token (/subscriptions/…/vaults/<vault>/secrets/<name>), paired with container_registry_username. The vault must already exist in this subscription and use access policies; the Web App identity is granted Get on it and resolves the secret as a Key Vault reference, so the value never enters Terraform."
   type        = string
   default     = ""
-  sensitive   = true
+
+  validation {
+    condition     = var.registry_credentials_secret_id == "" || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.KeyVault/vaults/[^/]+/secrets/[^/]+$", var.registry_credentials_secret_id))
+    error_message = "registry_credentials_secret_id must be a Key Vault secret resource ID: /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<vault>/secrets/<name>."
+  }
 }
 
 # Container port

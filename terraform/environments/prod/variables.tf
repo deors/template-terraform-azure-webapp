@@ -31,16 +31,15 @@ variable "container_registry_resource_group_name" {
 }
 
 variable "container_registry_username" {
-  description = "Username for registries that authenticate with username + password/token (private GHCR, private Docker Hub). Leave empty for public registries and for ACR (managed identity). Inject from CI secrets, never from a tfvars file."
+  description = "Username for registries that authenticate with username + token (private GHCR, private Docker Hub). Required with registry_credentials_secret_id; leave empty for public registries and for ACR (managed identity)."
   type        = string
   default     = ""
 }
 
-variable "container_registry_password" {
-  description = "Password or access token paired with container_registry_username. Sensitive: redacted from plan output and logs. Inject from CI secrets, never from a tfvars file."
+variable "registry_credentials_secret_id" {
+  description = "Resource ID of a Key Vault secret holding the registry token, paired with container_registry_username. The vault is pre-existing, in this subscription, and uses access policies; only the reference enters Terraform. Empty for public registries and for ACR."
   type        = string
   default     = ""
-  sensitive   = true
 }
 
 variable "health_check_path" {

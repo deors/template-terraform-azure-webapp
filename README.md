@@ -309,7 +309,7 @@ is selected by what you provide:
 |---|---|---|
 | Public (`mcr.microsoft.com`, public Docker Hub/GHCR) | `container_registry_url` only | Anonymous — no credentials involved |
 | Private ACR (`*.azurecr.io`) | `container_registry_url` + `container_registry_resource_group_name` | The Web App's managed identity; the template grants it `AcrPull` |
-| Private GHCR / Docker Hub | `container_registry_url` + `container_registry_username` + `container_registry_password` | The provided username + token, stored in the app's registry settings |
+| Private GHCR / Docker Hub | `container_registry_url` + `container_registry_username` + `registry_credentials_secret_id` | The username and the token in Key Vault, resolved by the Web App's managed identity |
 
 ```hcl
 container_registry_url                 = "myregistry.azurecr.io"
@@ -329,19 +329,38 @@ lives in. It defaults to the environment's own group when unset — only
 correct for an ACR created inside this environment, which a pre-existing
 registry never is.
 
-For username/password registries, inject the pair from CI secrets — never
-from a tfvars file:
+For a username + token registry, store the token once in a Key Vault and pass
+the secret's resource ID; the value never enters Terraform state, the plan or the
+platform — only the reference does:
 
 ```bash
-tofu plan ... -var="container_registry_username=$REGISTRY_USER" -var="container_registry_password=$REGISTRY_TOKEN"
+printf '%s' "<registry-token>" | az keyvault secret set \
+  --vault-name <registry-vault> --name registry-pull --file /dev/stdin --query id -o tsv
+echo "$(az keyvault show --name <registry-vault> --query id -o tsv)/secrets/registry-pull"
 ```
 
-The password variable is `sensitive`, so it is redacted from plan output and
-logs; like all Terraform inputs it is persisted in state, which is one of the
-reasons state lives in an access-controlled storage account. After first
-creation, CI/CD owns the container configuration (the template ignores drift
-on `application_stack`), so rotate registry credentials through the
-deployment pipeline rather than by re-applying Terraform.
+```hcl
+container_registry_url         = "ghcr.io"
+container_image                = "<owner>/<image>:<tag>"
+container_registry_username    = "<registry-login>"
+registry_credentials_secret_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<registry-vault>/secrets/registry-pull"
+```
+
+The template grants the Web App's identity `Get` on that vault through an
+access policy and sets the registry password to a Key Vault reference, which
+App Service resolves when it pulls the image. Access policies apply to the
+whole vault, so use one that holds registry credentials only. The vault must
+already exist in the same subscription and use the access-policy permission
+model, and the identity running Terraform needs to write its access policies
+(Key Vault Contributor on the vault is the narrowest built-in role). For GHCR
+the token needs only the `read:packages` scope and its owner must be able to
+read the package.
+
+Rotating the credential is a new secret version: the reference carries no
+version, so the app picks it up on its next refresh (within 24 hours) or on a
+restart. After first creation, CI/CD owns the container configuration (the
+template ignores drift on `application_stack`), so `container_registry_username`
+and `registry_credentials_secret_id` affect only newly created apps.
 
 ### Hostnames and TLS
 
