@@ -1,5 +1,5 @@
 subscription_id = "00000000-0000-0000-0000-000000000000"
-location        = "westeurope"
+azure_region    = "westeurope"
 app_name        = "myapp"
 
 # Optional custom hostname: myapp.dev.<main_domain>, public, on an existing

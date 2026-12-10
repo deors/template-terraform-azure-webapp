@@ -14,7 +14,7 @@ locals {
 # ──────────────────────────────────────────────────────────────────────────────
 resource "azurerm_resource_group" "this" {
   name     = "rg-${var.app_name}-${local.environment}"
-  location = var.location
+  location = var.azure_region
   tags     = local.common_tags
 }
 
@@ -26,7 +26,7 @@ module "monitoring" {
 
   name                         = var.app_name
   resource_group_name          = azurerm_resource_group.this.name
-  location                     = var.location
+  location                     = var.azure_region
   environment                  = local.environment
   tags                         = local.common_tags
   log_analytics_retention_days = 90
@@ -46,7 +46,7 @@ module "networking" {
 
   name                           = var.app_name
   resource_group_name            = azurerm_resource_group.this.name
-  location                       = var.location
+  location                       = var.azure_region
   environment                    = local.environment
   tags                           = local.common_tags
   vnet_address_space             = ["10.30.0.0/16"]
@@ -71,7 +71,7 @@ module "keyvault" {
 
   name                = var.app_name
   resource_group_name = azurerm_resource_group.this.name
-  location            = var.location
+  location            = var.azure_region
   environment         = local.environment
   tags                = local.common_tags
 
@@ -89,7 +89,7 @@ module "webapp" {
 
   name                = var.app_name
   resource_group_name = azurerm_resource_group.this.name
-  location            = var.location
+  location            = var.azure_region
   environment         = local.environment
   tags                = local.common_tags
 
