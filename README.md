@@ -507,7 +507,7 @@ subscription.
 Export shared variables first — these are reused in every subsequent command:
 
 ```bash
-export AZURE_LOCATION=westeurope
+export AZURE_REGION=westeurope
 export APP_NAME=myapp
 export ENVIRONMENT=dev
 export MAIN_DOMAIN=example.com   # optional; leave empty for the default hostname only
@@ -523,7 +523,7 @@ cd /path/to/workshop-platform-eng
 ./scripts/bootstrap-tfstate-azure.sh \
   --app-name $APP_NAME \
   --azure-subscription-id $AZURE_SUBSCRIPTION_ID \
-  --location $AZURE_LOCATION \
+  --azure-region $AZURE_REGION \
   --principal-id $(az ad signed-in-user show --query id -o tsv)
 ```
 
@@ -575,7 +575,7 @@ tofu -chdir=terraform/environments/$ENVIRONMENT init \
 ```bash
 tofu -chdir=terraform/environments/$ENVIRONMENT plan \
   -var="subscription_id=$AZURE_SUBSCRIPTION_ID" \
-  -var="location=$AZURE_LOCATION" \
+  -var="azure_region=$AZURE_REGION" \
   -var="app_name=$APP_NAME" \
   -var="main_domain=$MAIN_DOMAIN" \
   -var="container_image=azuredocs/aci-helloworld:latest" \
@@ -626,7 +626,7 @@ exposed to the Internet.
 ```bash
 tofu -chdir=terraform/environments/$ENVIRONMENT destroy \
   -var="subscription_id=$AZURE_SUBSCRIPTION_ID" \
-  -var="location=$AZURE_LOCATION" \
+  -var="azure_region=$AZURE_REGION" \
   -var="app_name=$APP_NAME" \
   -var="main_domain=$MAIN_DOMAIN" \
   -var="container_image=azuredocs/aci-helloworld:latest" \

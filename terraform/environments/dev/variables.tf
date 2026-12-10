@@ -3,8 +3,8 @@ variable "subscription_id" {
   type        = string
 }
 
-variable "location" {
-  description = "Azure region for all resources. No default — must be set explicitly to avoid accidental cross-region deployments."
+variable "azure_region" {
+  description = "Azure region for all resources (e.g. westeurope). No default — must be set explicitly to avoid accidental cross-region deployments."
   type        = string
 }
 
