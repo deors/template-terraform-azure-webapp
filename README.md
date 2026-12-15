@@ -47,11 +47,14 @@ An Azure resource group is a container, not a query: every resource lives in exa
 
 Practical implications:
 
-- **Deletion protection**: the `azurerm` provider is configured with
-  `prevent_deletion_if_contains_resources = true`. Attempting to delete the
-  resource group while it still contains resources will fail, preventing
-  accidental teardown. Use `tofu destroy` to remove resources in dependency
-  order first.
+- **Teardown**: `tofu destroy` removes the environment's resources in
+  dependency order and then the resource group itself, together with the
+  resources Azure adds on its own (the Application Insights smart detection
+  alert rule and action group, which Terraform does not manage). The
+  `azurerm` provider is therefore configured with
+  `prevent_deletion_if_contains_resources = false`. A resource added to the
+  group by hand is deleted with it, so keep anything that must outlive the
+  environment in another resource group.
 - **Cost visibility**: because every resource lands in the same group, Azure
   Cost Management can show per-environment spend by filtering on the resource
   group name.
