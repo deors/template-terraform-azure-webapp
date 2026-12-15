@@ -49,8 +49,11 @@ provider "azurerm" {
       purge_soft_delete_on_destroy    = false
       recover_soft_deleted_key_vaults = true
     }
+    # Azure adds resources Terraform does not manage (the Application Insights
+    # smart detection alert rule and action group), so `tofu destroy` must be
+    # able to delete the group with them inside.
     resource_group {
-      prevent_deletion_if_contains_resources = true
+      prevent_deletion_if_contains_resources = false
     }
   }
 }
