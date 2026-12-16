@@ -114,6 +114,15 @@ az ad app list --display-name app-<app>-<env> --query "[].{name:displayName,appI
 az ad app delete --id <appId>
 ```
 
+### `tofu destroy` fails with `403` deleting the end-to-end client's service principal
+
+`Application.ReadWrite.OwnedBy` deletes only the objects the identity owns.
+Environments provisioned before the test client's service principal named
+the deployer as its owner have an unowned one, so the destroy stops with
+`Authorization_RequestDenied` and leaves `azuread_service_principal.e2e` and
+`azuread_application_registration.e2e` in state. Run one `tofu apply` (it
+only adds the owner), then destroy again.
+
 ### The plan fails to find the DNS zone for `main_domain`
 
 The public zone is looked up by name, never created. "not found" means no

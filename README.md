@@ -444,7 +444,8 @@ are never subject to the assignment requirement.
 
 For non-interactive callers the template creates one confidential client per
 environment, `app-<app_name>-<env>-e2e`, and stores its tenant, client ID,
-client secret and scope in the environment's Key Vault as `e2e-*` secrets. An
+client secret and scope in the environment's Key Vault as `e2e-*` secrets.
+Only the deployer owns it, so nobody else can add credentials to it. An
 end-to-end test obtains a token with the client-credentials grant and sends it
 as a bearer token; `scripts/verify.sh` does exactly that against dev.
 

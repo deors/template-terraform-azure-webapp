@@ -694,10 +694,12 @@ resource "azuread_application_registration" "e2e" {
   requested_access_token_version = 2
 }
 
+# Owned by the deployer alone: an owner can add credentials to the client.
 resource "azuread_service_principal" "e2e" {
   count = var.auth_enabled ? 1 : 0
 
   client_id = azuread_application_registration.e2e[0].client_id
+  owners    = [data.azuread_client_config.current.object_id]
 }
 
 resource "azuread_application_password" "e2e" {
