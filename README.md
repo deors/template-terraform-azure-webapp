@@ -314,7 +314,7 @@ is selected by what you provide:
 |---|---|---|
 | Public (`mcr.microsoft.com`, public Docker Hub/GHCR) | `container_registry_url` only | Anonymous — no credentials involved |
 | Private ACR (`*.azurecr.io`) | `container_registry_url` + `container_registry_resource_group_name` | The Web App's managed identity; the template grants it `AcrPull` |
-| Private GHCR / Docker Hub | `container_registry_url` + `container_registry_username` + `registry_credentials_secret_id` | The username and the token in Key Vault, resolved by the Web App's managed identity |
+| Private GHCR / Docker Hub | `container_registry_url` + `registry_username_secret_id` + `registry_password_secret_id` | The username and the token in Key Vault, resolved by the Web App's managed identity |
 
 ```hcl
 container_registry_url                 = "myregistry.azurecr.io"
@@ -334,26 +334,34 @@ lives in. It defaults to the environment's own group when unset — only
 correct for an ACR created inside this environment, which a pre-existing
 registry never is.
 
-For a username + token registry, store the token once in a Key Vault and pass
-the secret's resource ID; the value never enters Terraform state, the plan or the
-platform — only the reference does:
+For a username + token registry, store the username and the token once as two
+secrets in the same Key Vault and pass their resource IDs; the values never
+enter Terraform state, the plan or the platform — only the references do. Read
+the token without echoing it, so it never lands on a command line or in the
+shell history:
 
 ```bash
-printf '%s' "<registry-token>" | az keyvault secret set \
-  --vault-name <registry-vault> --name registry-pull --file /dev/stdin --query id -o tsv
-echo "$(az keyvault show --name <registry-vault> --query id -o tsv)/secrets/registry-pull"
+az keyvault secret set --vault-name <registry-vault> --name registry-pull-username --value "<registry-login>" -o none
+read -rs TOKEN
+printf '%s' "$TOKEN" | az keyvault secret set \
+  --vault-name <registry-vault> --name registry-pull-token --file /dev/stdin -o none
+unset TOKEN
+VAULT_ID=$(az keyvault show --name <registry-vault> --query id -o tsv)
+echo "${VAULT_ID}/secrets/registry-pull-username"
+echo "${VAULT_ID}/secrets/registry-pull-token"
 ```
 
 ```hcl
-container_registry_url         = "ghcr.io"
-container_image                = "<owner>/<image>:<tag>"
-container_registry_username    = "<registry-login>"
-registry_credentials_secret_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<registry-vault>/secrets/registry-pull"
+container_registry_url      = "ghcr.io"
+container_image             = "<owner>/<image>:<tag>"
+registry_username_secret_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<registry-vault>/secrets/registry-pull-username"
+registry_password_secret_id = "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<registry-vault>/secrets/registry-pull-token"
 ```
 
 The template grants the Web App's identity `Get` on that vault through an
-access policy and sets the registry password to a Key Vault reference, which
-App Service resolves when it pulls the image. Access policies apply to the
+access policy and sets the registry username and password to Key Vault
+references, which App Service resolves when it pulls the image. Both secrets
+must be in the same vault. Access policies apply to the
 whole vault, so use one that holds registry credentials only. The vault must
 already exist in the same subscription and use the access-policy permission
 model, and the identity running Terraform needs to write its access policies
@@ -361,11 +369,11 @@ model, and the identity running Terraform needs to write its access policies
 the token needs only the `read:packages` scope and its owner must be able to
 read the package.
 
-Rotating the credential is a new secret version: the reference carries no
+Rotating the credential is a new secret version: the references carry no
 version, so the app picks it up on its next refresh (within 24 hours) or on a
 restart. After first creation, CI/CD owns the container configuration (the
-template ignores drift on `application_stack`), so `container_registry_username`
-and `registry_credentials_secret_id` affect only newly created apps.
+template ignores drift on `application_stack`), so `registry_username_secret_id`
+and `registry_password_secret_id` affect only newly created apps.
 
 ### Hostnames and TLS
 
