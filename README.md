@@ -417,11 +417,15 @@ the production site on a swap, so the FQDN keeps serving across swaps.
 short-lived (90 days, shorter lifetimes being phased in), and any apply in the
 last third of a certificate's lifetime renews it: the vault gets a new
 version, a new App Service certificate is created from it, the binding
-switches to it, and only then is the old one deleted, with no downtime. A due
-renewal shows up as a planned change in a drift check, and
-`scripts/verify.sh` fails when the bound certificate has 14 days or less left;
-nothing renews without an apply. The certificate's private key is held in the
-Terraform state and the Key Vault, both access-controlled.
+switches to it, and only then is the old one deleted, with no downtime.
+Nothing renews without an apply, so re-apply each environment more often than
+a third of the certificate's lifetime (every 30 days for 90-day
+certificates). A due renewal shows only in a full plan, as the certificate
+being replaced; a refresh-only plan, which compares the state with what exists
+in Azure, never shows it, so drift checks built on one do not report it.
+`scripts/verify.sh` fails when the bound certificate has 14 days or less
+left. The certificate's private key is held in the Terraform state and the
+Key Vault, both access-controlled.
 
 The public zone's records live in its own resource group, outside the
 environment's, so they carry `app` and `environment` metadata for a teardown

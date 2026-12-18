@@ -905,8 +905,8 @@ resource "tls_cert_request" "custom_hostname" {
   }
 }
 
-# No contact address: Let's Encrypt no longer sends expiry mail. Renewal is
-# signalled by the drift sweep (a planned change) and checked by verify.sh.
+# No contact address: Let's Encrypt no longer sends expiry mail. A due renewal
+# shows in a full plan (not a refresh-only one) and verify.sh checks expiry.
 resource "acme_registration" "this" {
   count = local.custom_domain ? 1 : 0
 }
