@@ -30,14 +30,14 @@ variable "container_registry_resource_group_name" {
   default     = ""
 }
 
-variable "container_registry_username" {
-  description = "Username for registries that authenticate with username + token (private GHCR, private Docker Hub). Required with registry_credentials_secret_id; leave empty for public registries and for ACR (managed identity)."
+variable "registry_username_secret_id" {
+  description = "Resource ID of a Key Vault secret holding the registry username, for registries that authenticate with username + token (private GHCR, private Docker Hub). Set together with registry_password_secret_id, in the same vault; empty for public registries and for ACR (managed identity)."
   type        = string
   default     = ""
 }
 
-variable "registry_credentials_secret_id" {
-  description = "Resource ID of a Key Vault secret holding the registry token, paired with container_registry_username. The vault is pre-existing, in this subscription, and uses access policies; only the reference enters Terraform. Empty for public registries and for ACR."
+variable "registry_password_secret_id" {
+  description = "Resource ID of a Key Vault secret holding the registry token, set together with registry_username_secret_id. The vault is pre-existing, in this subscription, and uses access policies; only the references enter Terraform. Empty for public registries and for ACR."
   type        = string
   default     = ""
 }

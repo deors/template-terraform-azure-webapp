@@ -70,7 +70,7 @@ variable "container_registry_url" {
 }
 
 variable "container_registry_use_managed_identity" {
-  description = "Use managed identity to pull from the container registry. Only valid for Azure Container Registry (*.azurecr.io); mutually exclusive with container_registry_username."
+  description = "Use managed identity to pull from the container registry. Only valid for Azure Container Registry (*.azurecr.io); mutually exclusive with registry_username_secret_id and registry_password_secret_id."
   type        = bool
   default     = true
 }
@@ -81,20 +81,25 @@ variable "container_registry_resource_group_name" {
   default     = ""
 }
 
-variable "container_registry_username" {
-  description = "Username for registries that authenticate with username + token (private GHCR, private Docker Hub). Required with registry_credentials_secret_id; leave empty for public registries and for ACR, which uses the managed identity."
-  type        = string
-  default     = ""
-}
-
-variable "registry_credentials_secret_id" {
-  description = "Resource ID of the Key Vault secret holding the registry password or token (/subscriptions/…/vaults/<vault>/secrets/<name>), paired with container_registry_username. The vault must already exist in this subscription and use access policies; the Web App identity is granted Get on it and resolves the secret as a Key Vault reference, so the value never enters Terraform."
+variable "registry_username_secret_id" {
+  description = "Resource ID of the Key Vault secret holding the registry username (/subscriptions/…/vaults/<vault>/secrets/<name>), for registries that authenticate with username + token (private GHCR, private Docker Hub). Set together with registry_password_secret_id, in the same vault; leave both empty for public registries and for ACR, which uses the managed identity."
   type        = string
   default     = ""
 
   validation {
-    condition     = var.registry_credentials_secret_id == "" || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.KeyVault/vaults/[^/]+/secrets/[^/]+$", var.registry_credentials_secret_id))
-    error_message = "registry_credentials_secret_id must be a Key Vault secret resource ID: /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<vault>/secrets/<name>."
+    condition     = var.registry_username_secret_id == "" || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.KeyVault/vaults/[^/]+/secrets/[^/]+$", var.registry_username_secret_id))
+    error_message = "registry_username_secret_id must be a Key Vault secret resource ID: /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<vault>/secrets/<name>."
+  }
+}
+
+variable "registry_password_secret_id" {
+  description = "Resource ID of the Key Vault secret holding the registry password or token (/subscriptions/…/vaults/<vault>/secrets/<name>), set together with registry_username_secret_id, in the same vault. The vault must already exist in this subscription and use access policies; the Web App identity is granted Get on it and resolves both secrets as Key Vault references, so the values never enter Terraform."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.registry_password_secret_id == "" || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft\\.KeyVault/vaults/[^/]+/secrets/[^/]+$", var.registry_password_secret_id))
+    error_message = "registry_password_secret_id must be a Key Vault secret resource ID: /subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.KeyVault/vaults/<vault>/secrets/<name>."
   }
 }
 
