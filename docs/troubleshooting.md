@@ -173,4 +173,7 @@ that cached a negative answer may need a few minutes; re-apply.
 
 Renewal happens on apply only. Re-run the provisioning (or `tofu apply`) for
 the environment: within the renewal window the plan shows the certificate
-being replaced, and the binding moves to the new one without downtime.
+being replaced, and the binding moves to the new one without downtime. A
+refresh-only plan, such as a drift check, does not show a due renewal, so
+re-apply on a schedule shorter than a third of the certificate's lifetime
+rather than waiting for one.
