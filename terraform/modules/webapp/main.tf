@@ -443,6 +443,8 @@ resource "azurerm_linux_web_app_slot" "staging" {
     # Same rationale as the main app: the slot's SCM endpoint defaults to 1.2.
     scm_minimum_tls_version = var.minimum_tls_version
     ftps_state              = "Disabled"
+    # Swaps with the site config: must match the app or a swap flips production to 32-bit.
+    use_32_bit_worker = false
 
     # Health check swaps with the general site config, so the slot must
     # mirror the app or a swap would strip it from production; it also gives
