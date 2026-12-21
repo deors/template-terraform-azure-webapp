@@ -26,7 +26,8 @@
 # certificate is the template's own, so its binding and remaining validity are
 # asserted. Dev is probed over its public endpoint; staging and prod are
 # Private Endpoint only and are verified through the control plane and DNS.
-# Public DNS is read through a public resolver with dig.
+# Public DNS is read through a public resolver with dig; the custom hostname
+# certificate is read from the environment's Key Vault and parsed with openssl.
 #
 # Authentication is asserted through the control plane everywhere and, in dev,
 # end to end: an unauthenticated request must be redirected to sign-in, the
@@ -440,13 +441,19 @@ else
     | jq -c --arg h "$FQDN" '[.[] | select((.name | split("/") | last) == $h)][0] // {}' 2>/dev/null || echo '{}')
   assert_eq "Hostname binding ${FQDN} sslState" "$(jq -r '.sslState // "missing"' <<<"$BINDING_JSON")" "SniEnabled"
 
-  THUMBPRINT=$(jq -r '.thumbprint // ""' <<<"$BINDING_JSON")
-  CERT_JSON=$(az webapp config ssl list -g "$RG" -o json 2>/dev/null \
-    | jq -c --arg t "${THUMBPRINT:-none}" '[.[] | select(.thumbprint == $t)][0] // {}' 2>/dev/null || echo '{}')
-  assert_eq "Bound certificate covers ${FQDN}" \
-    "$(jq -r --arg h "$FQDN" 'if .thumbprint == null then "missing" else ((.hostNames // []) | index($h) != null | tostring) end' <<<"$CERT_JSON")" "true"
-  CERT_DAYS=$(jq -r '(.expirationDate // "") | sub("\\.[0-9]+"; "") | sub("(Z|[+]00:00)$"; "") | if . == "" then "missing" else ((. + "Z" | fromdateiso8601) - now) / 86400 | floor end' <<<"$CERT_JSON" 2>/dev/null || echo "missing")
-  assert_ge "Bound certificate days to expiry" "$CERT_DAYS" 15
+  # The certificate is read from the vault: App Service's copy leaves its host
+  # names and expiry empty until its own sync from the vault completes.
+  THUMBPRINT=$(jq -r '.thumbprint // ""' <<<"$BINDING_JSON" | tr '[:lower:]' '[:upper:]')
+  KV_CERT_JSON=$(az keyvault certificate show --vault-name "$KV" -n custom-hostname -o json 2>/dev/null || echo '{}')
+  assert_eq "Bound certificate is the vault's current custom-hostname certificate" \
+    "${THUMBPRINT:-missing}" "$(jq -r '.x509ThumbprintHex // "not in vault"' <<<"$KV_CERT_JSON" | tr '[:lower:]' '[:upper:]')"
+  CERT_SANS=$(jq -r '.cer // ""' <<<"$KV_CERT_JSON" | openssl base64 -d -A 2>/dev/null \
+    | openssl x509 -inform DER -noout -text 2>/dev/null \
+    | grep -oE 'DNS:[^,[:space:]]+' | sed 's/^DNS://' || true)
+  assert_eq "Certificate covers ${FQDN}" \
+    "$(grep -qxF "$FQDN" <<<"$CERT_SANS" && echo true || echo false)" "true"
+  CERT_DAYS=$(jq -r '(.attributes.expires // "") | sub("\\.[0-9]+"; "") | sub("(Z|[+]00:00)$"; "") | if . == "" then "missing" else ((. + "Z" | fromdateiso8601) - now) / 86400 | floor end' <<<"$KV_CERT_JSON" 2>/dev/null || echo "missing")
+  assert_ge "Certificate days to expiry" "$CERT_DAYS" 15
 
   if ! command -v dig >/dev/null 2>&1; then
     fail "DNS checks for ${FQDN}: dig not found (install dnsutils / bind-tools)"

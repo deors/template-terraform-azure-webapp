@@ -161,8 +161,10 @@ test client assigned, assigned people listed), custom hostname, and public
 endpoint.
 
 The **custom hostname** group runs with `MAIN_DOMAIN`: the hostname binding
-uses SNI with a certificate that covers the FQDN and has more than 14 days
-left; the `asuid` ownership record in public DNS matches the app; in dev the
+uses SNI with the environment's current Key Vault certificate, which covers
+the FQDN and has more than 14 days left (read from the vault, because App
+Service's copy of the certificate leaves its host names and expiry empty
+until its own sync completes); the `asuid` ownership record in public DNS matches the app; in dev the
 FQDN is a public CNAME to the default hostname, and in staging and prod it has
 no public A or CNAME answer while the VNet-private zone resolves it to the
 Private Endpoint's IP. Public DNS is read with `dig` from a public resolver.
@@ -503,6 +505,7 @@ The following tools must be installed and on `$PATH`:
 | [`jq`](https://jqlang.github.io/jq/) | JSON processing in `scripts/verify.sh` |
 | [`curl`](https://curl.se/) | End-to-end probe in `scripts/verify.sh` |
 | [`dig`](https://www.isc.org/bind/) | Public DNS checks in `scripts/verify.sh` (only with `MAIN_DOMAIN`) |
+| [`openssl`](https://www.openssl.org/) | Certificate checks in `scripts/verify.sh` (only with `MAIN_DOMAIN`) |
 
 **Azure access**: credentials must be active before running any `az` or `tofu`
 command. Login and/or verify your session before proceeding:

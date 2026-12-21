@@ -179,7 +179,16 @@ it accepts the hostname, in every environment. Confirm that
 customDomainVerificationId`). Right after the record is created, a resolver
 that cached a negative answer may need a few minutes; re-apply.
 
-### `verify.sh` reports the bound certificate close to expiry
+### `verify.sh` reports the bound certificate is not the vault's current one
+
+The binding's thumbprint is compared with the current version of the
+`custom-hostname` certificate in the environment's Key Vault. A mismatch means
+a renewal imported a new version but the binding did not move to it, usually
+because the apply stopped part-way; re-apply the environment. `expected 'NOT
+IN VAULT'` means the vault could not be read: check that the identity running
+`verify.sh` has certificate `Get` on the vault and can reach it.
+
+### `verify.sh` reports the certificate close to expiry
 
 Renewal happens on apply only. Re-run the provisioning (or `tofu apply`) for
 the environment: within the renewal window the plan shows the certificate
