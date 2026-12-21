@@ -92,7 +92,8 @@ terraform/
     └── webapp/        # App Service Plan, Web App, Identity, Authentication, Private Endpoint, Autoscale, Diagnostics
 
 scripts/
-└── verify.sh          # Post-apply control-plane verification (see below)
+├── manage-app-access.sh  # Grant, revoke and list sign-in access per environment
+└── verify.sh             # Post-apply control-plane verification (see below)
 ```
 
 Each environment's `terraform.tfvars.example` lists the inputs with example
@@ -449,10 +450,21 @@ assignment: the enterprise application `app-<app_name>-<env>` requires it,
 and only people assigned to its `User` role get in. Terraform sets that gate
 and never manages the people; the app's owners (`auth_admins`, plus the
 deployer) assign and remove users in the portal or with the
-`manage-app-access.sh` helper, so onboarding is never an apply. External
+`scripts/manage-app-access.sh` helper, so onboarding is never an apply. External
 people are invited to the tenant as guests first. Self-registration is
 deliberately not offered. One exemption is Entra's own: Global Administrators
 are never subject to the assignment requirement.
+
+```bash
+scripts/manage-app-access.sh <app_name> <env> add    <user>   # UPN, email or object ID
+scripts/manage-app-access.sh <app_name> <env> remove <user>
+scripts/manage-app-access.sh <app_name> <env> list
+```
+
+The helper runs as the signed-in Azure CLI account, which must own the
+enterprise application or hold a directory role that manages app role
+assignments. `add` and `remove` are idempotent, and a change applies at the
+person's next sign-in.
 
 For non-interactive callers the template creates one confidential client per
 environment, `app-<app_name>-<env>-e2e`, and stores its tenant, client ID,
