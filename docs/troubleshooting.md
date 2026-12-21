@@ -49,7 +49,7 @@ consent and re-run the apply; every other resource is already in place.
 Intended: the enterprise application requires assignment. An owner of
 `app-<app>-<env>` (or a directory administrator) assigns the person under
 Entra ID → Enterprise applications → `app-<app>-<env>` → Users and groups, or
-with `manage-app-access.sh <app> <env> add <user>`. No Terraform change is
+with `scripts/manage-app-access.sh <app> <env> add <user>`. No Terraform change is
 involved.
 
 ### An unassigned user can still sign in
@@ -58,8 +58,8 @@ Check the role, not the gate: Entra exempts **Global Administrators** from the
 assignment requirement by design, so an administrator gets in whether assigned
 or not. Test refusal with an account that holds no directory role. Also check
 `appRoleAssignmentRequired` is `true` on the enterprise application and that
-no group the user belongs to is assigned; `manage-app-access.sh <app> <env>
-list` shows every assignment.
+no group the user belongs to is assigned; `scripts/manage-app-access.sh <app>
+<env> list` shows every assignment.
 
 ### The enterprise application does not appear in the portal
 
