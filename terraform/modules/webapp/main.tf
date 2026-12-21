@@ -885,26 +885,6 @@ resource "azurerm_private_dns_a_record" "app" {
   tags                = local.base_tags
 }
 
-# Key Vault imports PEM only with a PKCS#8 key, which the ACME provider's own
-# key output is not; the key is generated here and the CA signs its request.
-resource "tls_private_key" "custom_hostname" {
-  count = local.custom_domain ? 1 : 0
-
-  algorithm = "RSA"
-  rsa_bits  = 3072
-}
-
-resource "tls_cert_request" "custom_hostname" {
-  count = local.custom_domain ? 1 : 0
-
-  private_key_pem = tls_private_key.custom_hostname[0].private_key_pem
-  dns_names       = [local.app_fqdn]
-
-  subject {
-    common_name = local.app_fqdn
-  }
-}
-
 # No contact address: Let's Encrypt no longer sends expiry mail. A due renewal
 # shows in a full plan (not a refresh-only one) and verify.sh checks expiry.
 resource "acme_registration" "this" {
@@ -914,9 +894,10 @@ resource "acme_registration" "this" {
 resource "acme_certificate" "custom_hostname" {
   count = local.custom_domain ? 1 : 0
 
-  account_key_pem         = acme_registration.this[0].account_key_pem
-  certificate_request_pem = tls_cert_request.custom_hostname[0].cert_request_pem
-  min_days_dynamic        = true
+  account_key_pem  = acme_registration.this[0].account_key_pem
+  common_name      = local.app_fqdn
+  key_type         = "RSA3072"
+  min_days_dynamic = true
 
   # Authenticates as the Azure CLI session running OpenTofu (azure/login in
   # CI, az login locally).
@@ -931,6 +912,8 @@ resource "acme_certificate" "custom_hostname" {
   }
 }
 
+# App Service imports a vault certificate only as PKCS#12 (PFX); a PEM secret
+# is rejected with "keyVaultSecret has an invalid value".
 resource "azurerm_key_vault_certificate" "custom_hostname" {
   count = local.custom_domain ? 1 : 0
 
@@ -939,11 +922,7 @@ resource "azurerm_key_vault_certificate" "custom_hostname" {
   tags         = local.base_tags
 
   certificate {
-    contents = join("", [
-      tls_private_key.custom_hostname[0].private_key_pem_pkcs8,
-      acme_certificate.custom_hostname[0].certificate_pem,
-      acme_certificate.custom_hostname[0].issuer_pem,
-    ])
+    contents = acme_certificate.custom_hostname[0].certificate_p12
   }
 
   certificate_policy {
@@ -959,7 +938,7 @@ resource "azurerm_key_vault_certificate" "custom_hostname" {
     }
 
     secret_properties {
-      content_type = "application/x-pem-file"
+      content_type = "application/x-pkcs12"
     }
 
     lifetime_action {

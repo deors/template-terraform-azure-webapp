@@ -19,15 +19,11 @@ terraform {
       source  = "hashicorp/azuread"
       version = "~> 3.0"
     }
-    # acme and tls issue the custom hostname certificate when main_domain is
-    # set; with it unset they make no calls.
+    # acme issues the custom hostname certificate when main_domain is set;
+    # with it unset it makes no calls.
     acme = {
       source  = "vancluever/acme"
       version = "~> 3.0"
-    }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "~> 4.0"
     }
   }
 

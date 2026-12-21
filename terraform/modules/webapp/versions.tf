@@ -19,14 +19,10 @@ terraform {
       source  = "hashicorp/azuread"
       version = "~> 3.0"
     }
-    # acme and tls issue the custom hostname certificate (main_domain).
+    # acme issues the custom hostname certificate (main_domain).
     acme = {
       source  = "vancluever/acme"
       version = "~> 3.0"
-    }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "~> 4.0"
     }
   }
 }
