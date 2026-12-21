@@ -390,7 +390,7 @@ template then:
 1. Derives the FQDN as `<app_name>.<environment>.<main_domain>` (e.g. `myapp.dev.example.com`)
 2. Looks up the matching public zone by name, and fails the plan if there is none — across the subscription by default, or in `dns_zone_resource_group_name` when the name is ambiguous
 3. Publishes the `asuid.<app>.<env>` TXT record App Service uses to verify hostname ownership, in the public zone in every environment: App Service validates against public DNS even for an app reachable only through its Private Endpoint
-4. Issues a certificate for the FQDN from Let's Encrypt with an ACME DNS-01 challenge in the public zone, imports it into the environment's Key Vault, and binds it to the Web App with SNI under the same TLS 1.3 floor
+4. Issues a certificate for the FQDN from Let's Encrypt with an ACME DNS-01 challenge in the public zone, imports it into the environment's Key Vault as PKCS#12 (PFX), the format App Service imports from a vault, and binds it to the Web App with SNI under the same TLS 1.3 floor
 5. Publishes the FQDN — **split-horizon by environment**: dev's record is a
    CNAME to the default hostname in the public zone (its public endpoint is
    open), while staging and prod publish an A record for the Private Endpoint
