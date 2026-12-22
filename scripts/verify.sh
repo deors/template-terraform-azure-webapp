@@ -342,6 +342,25 @@ if [[ "$EXPECTED_SLOT" == true ]]; then
   ROLE_NAME_STICKY=$(az webapp config appsettings list -n "$APP" -g "$RG" -o json 2>/dev/null \
     | jq -r '[.[] | select(.name=="APPLICATIONINSIGHTS_ROLE_NAME")][0].slotSetting // "missing"')
   assert_eq "APPLICATIONINSIGHTS_ROLE_NAME is sticky" "$ROLE_NAME_STICKY" "true"
+
+  # Non-sticky settings travel with a swap: a key present on only one side
+  # moves between the app and the slot on every release.
+  APP_SETTINGS_JSON=$(az webapp config appsettings list -n "$APP" -g "$RG" -o json 2>/dev/null || echo '[]')
+  SLOT_SETTINGS_JSON=$(az webapp config appsettings list -n "$APP" -g "$RG" --slot staging -o json 2>/dev/null || echo '[]')
+  # Prints the non-sticky keys found on one side only, or "none".
+  NONSTICKY_DIFF=$(jq -rn --argjson app "$APP_SETTINGS_JSON" --argjson slot "$SLOT_SETTINGS_JSON" '
+    def names: [.[] | select(.slotSetting != true) | .name];
+    ($app | names) as $a | ($slot | names) as $s
+    | if ($a | length) == 0 or ($s | length) == 0 then "settings unreadable"
+      else ([($a - $s)[] | "app only: \(.)"] + [($s - $a)[] | "slot only: \(.)"])
+           | if length == 0 then "none" else join(", ") end
+      end' 2>/dev/null || echo "settings unreadable")
+  assert_eq "Non-sticky app settings differing between app and slot" "$NONSTICKY_DIFF" "none"
+  for SIDE in app slot; do
+    if [[ "$SIDE" == app ]]; then JSON=$APP_SETTINGS_JSON; LABEL="App"; else JSON=$SLOT_SETTINGS_JSON; LABEL="Slot"; fi
+    assert_eq "$LABEL DOCKER_ENABLE_CI" \
+      "$(jq -r '[.[] | select(.name=="DOCKER_ENABLE_CI")][0].value // "missing"' <<<"$JSON" 2>/dev/null || echo "missing")" "false"
+  done
 else
   pass "Staging slot not provisioned (not expected for $ENVIRONMENT)"
 fi

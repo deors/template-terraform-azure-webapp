@@ -482,6 +482,7 @@ resource "azurerm_linux_web_app_slot" "staging" {
       ApplicationInsightsAgent_EXTENSION_VERSION = "~3"
       APPLICATIONINSIGHTS_ROLE_NAME              = "${local.prefix}-staging"
       WEBSITES_ENABLE_APP_SERVICE_STORAGE        = "false"
+      DOCKER_ENABLE_CI                           = "false"
       WEBSITES_PORT                              = tostring(var.container_port)
       APP_NAME                                   = var.name
       APP_ENV                                    = var.environment
