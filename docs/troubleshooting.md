@@ -91,8 +91,10 @@ App Service reads the client secret through the Key Vault reference in
 
 A deleted vault stays soft-deleted for the retention period with its name
 reserved. The `azurerm` provider runs with
-`recover_soft_deleted_key_vaults = true`, so the normal path recovers it
-transparently. If the vault was deleted from another subscription or tenant,
+`recover_soft_deleted_key_vaults = true`, so after a `tofu destroy`, which
+removes the vault's access policies and secrets first, the next apply recovers
+it transparently (when the group was deleted without a destroy, see the next
+entry). If the vault was deleted from another subscription or tenant,
 or the soft-deleted entry is corrupt, list and purge it (not possible in prod,
 where purge protection is on — wait out the retention period or pick another
 `app_name`):
@@ -101,6 +103,50 @@ where purge protection is on — wait out the retention period or pick another
 az keyvault list-deleted --query "[].{name:name,location:properties.location}" -o table
 az keyvault purge --name kv-<app>-<env> --location <location>
 ```
+
+### Re-provisioning fails with `already exists` on Key Vault access policies or secrets
+
+When the resource group was deleted without `tofu destroy` (by hand, or by a
+teardown that skipped its destroy), the vault went into soft delete with its
+access policies, secrets and certificate still in it. Re-provisioning with the
+same `app_name` recovers the vault with all of them, and the apply fails on
+each one the template creates:
+
+```
+Error: a resource with the ID ".../vaults/kv-<app>-<env>/objectId/<object-id>" already exists - to be managed via Terraform this resource needs to be imported into the State. ... "azurerm_key_vault_access_policy"
+Error: a resource with the ID "https://kv-<app>-<env>.vault.azure.net/secrets/easyauth-client-secret/<version>" already exists - ... "azurerm_key_vault_secret"
+```
+
+The template cannot adopt them: the vault only reappears during the apply, so
+the plan has nothing to import. Remove what the template owns from the
+recovered vault, then run a new plan and apply (the failed run's saved plan is
+stale). Application secrets created outside Terraform do not conflict; keep
+them.
+
+Delete the secrets and the certificate first, while your access policy is
+still there: the identity that provisioned the environment has one with
+`Delete`; any other identity needs one first (`az keyvault set-policy --name
+<vault> --object-id <your-object-id> --secret-permissions get list delete
+--certificate-permissions get list delete`). The access policies go last:
+the apply recreates the ones the template needs, and the recovered ones may
+belong to identities that no longer exist.
+
+```bash
+VAULT=kv-<app>-<env>
+for SECRET in easyauth-client-secret e2e-tenant-id e2e-client-id e2e-scope e2e-client-secret; do
+  az keyvault secret delete --vault-name "$VAULT" --name "$SECRET"
+done
+# Only when the environment has a custom hostname (main_domain set)
+az keyvault certificate delete --vault-name "$VAULT" --name custom-hostname
+
+az keyvault show --name "$VAULT" --query "properties.accessPolicies[].objectId" -o tsv |
+  while read -r OBJECT_ID; do
+    az keyvault delete-policy --name "$VAULT" --object-id "$OBJECT_ID"
+  done
+```
+
+The deleted secrets and certificate stay soft-deleted in the vault; the
+provider recovers them when it creates them again and writes the new values.
 
 ### Entra app registrations linger after a teardown
 
