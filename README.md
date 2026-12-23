@@ -468,6 +468,12 @@ enterprise application or hold a directory role that manages app role
 assignments. `add` and `remove` are idempotent, and a change applies at the
 person's next sign-in.
 
+Sign-in asks for the `openid profile email` scopes. Whether people may consent
+to them themselves depends on the tenant's consent settings, which the template
+leaves untouched. Where they may not, an assigned person sees "Need admin
+approval" (`AADSTS90094`) and an administrator grants consent once per
+environment; see [troubleshooting](docs/troubleshooting.md).
+
 For non-interactive callers the template creates one confidential client per
 environment, `app-<app_name>-<env>-e2e`, and stores its tenant, client ID,
 client secret and scope in the environment's Key Vault as `e2e-*` secrets.
