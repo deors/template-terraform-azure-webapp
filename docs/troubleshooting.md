@@ -61,6 +61,28 @@ or not. Test refusal with an account that holds no directory role. Also check
 no group the user belongs to is assigned; `scripts/manage-app-access.sh <app>
 <env> list` shows every assignment.
 
+### Assigned users see "Need admin approval" (`AADSTS90094`) after signing in
+
+The assignment worked; consent is missing. Sign-in requests the `openid profile
+email` scopes, and the tenant's consent settings do not let people consent to
+this application themselves. Administrators can, which is why an administrator
+signs in without seeing it. The template makes no assumption about those
+settings and grants nothing.
+
+An administrator who can grant tenant-wide admin consent does it once per
+environment, for everyone:
+
+```bash
+APP_SP=$(az ad sp list --filter "displayName eq 'app-<app>-<env>'" --query '[0].id' -o tsv)
+GRAPH_SP=$(az ad sp show --id 00000003-0000-0000-c000-000000000000 --query id -o tsv)
+az rest --method POST --url https://graph.microsoft.com/v1.0/oauth2PermissionGrants \
+  --body "{\"clientId\":\"$APP_SP\",\"consentType\":\"AllPrincipals\",\"resourceId\":\"$GRAPH_SP\",\"scope\":\"openid profile email\"}"
+```
+
+It takes effect at the next sign-in. The grant belongs to the registration, so a
+teardown removes it, and a re-provisioned environment needs it again. Who may
+sign in is still decided by the assignment.
+
 ### The enterprise application does not appear in the portal
 
 The Enterprise applications list filters on "Application type: Enterprise
